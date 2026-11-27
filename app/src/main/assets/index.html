@@ -2942,6 +2942,7 @@
                 Off</button>
               <button class="segmented-btn" id="btn-alt-ground" onclick="setAltitudeMode('ground')">Ground</button>
             </div>
+            <div class="config-subtext" id="disp-ground-status" style="display:none; color:#0284c7; font-weight:600;"></div>
           </div>
 
           <!-- Altitude Stepper -->
@@ -4365,21 +4366,38 @@
 
     async function fetchAndApplyRealTerrainElevations(baseWps, targetAgl, token) {
       if (!baseWps || baseWps.length < 2) return;
+      const gStatus = document.getElementById('disp-ground-status');
+      if (gStatus) {
+        gStatus.style.display = 'block';
+        gStatus.style.color = '#0284c7';
+        gStatus.textContent = '⏳ Consultando relieve DEM real...';
+      }
       try {
         const samples = buildTerrainProfileSamples(baseWps, TERRAIN_SAMPLE_STEP_METERS);
         if (samples.length < 2) return;
 
-        // Consultar elevación real SRTM/DEM por lotes de hasta 90 puntos
+        // Consultar elevación real SRTM/DEM por lotes de hasta 90 puntos (vía puente nativo Android primero para evitar CORS)
         const allElevs = [];
         const batchSize = 90;
         for (let i = 0; i < samples.length; i += batchSize) {
           const chunk = samples.slice(i, i + batchSize);
           const lats = chunk.map(p => p.lat.toFixed(6)).join(',');
           const lngs = chunk.map(p => p.lng.toFixed(6)).join(',');
-          const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`;
-          const resp = await fetch(url);
-          if (!resp.ok) throw new Error('HTTP ' + resp.status);
-          const data = await resp.json();
+          let data = null;
+
+          if (window.AndroidBridge && window.AndroidBridge.fetchElevationsNative) {
+            const rawNative = window.AndroidBridge.fetchElevationsNative(lats, lngs);
+            if (rawNative && rawNative.length > 5) {
+              try { data = JSON.parse(rawNative); } catch (ignored) {}
+            }
+          }
+          if (!data) {
+            const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`;
+            const resp = await fetch(url);
+            if (!resp.ok) throw new Error('HTTP ' + resp.status);
+            data = await resp.json();
+          }
+
           if (data && Array.isArray(data.elevation) && data.elevation.length === chunk.length) {
             data.elevation.forEach(e => allElevs.push(Number(e)));
           } else {
@@ -4390,11 +4408,14 @@
 
         const baseElev = allElevs[0];
         let cumDist = 0;
+        let minGround = Infinity, maxGround = -Infinity;
         for (let i = 0; i < samples.length; i++) {
           if (i > 0) cumDist += calculateDistance(samples[i - 1], samples[i]);
           samples[i].cumDist = cumDist;
           samples[i].groundElev = allElevs[i];
           samples[i].alt = Math.max(15, Number((targetAgl + (allElevs[i] - baseElev)).toFixed(1)));
+          if (allElevs[i] < minGround) minGround = allElevs[i];
+          if (allElevs[i] > maxGround) maxGround = allElevs[i];
         }
 
         // Simplificar tramo por tramo entre vértices ancla originales (solo agregar WP donde |Δz| > 3m)
@@ -4408,7 +4429,7 @@
           const slice = samples.slice(anchorIndices[a], anchorIndices[a + 1] + 1);
           const simplified = simplifyTerrainSegmentByAltitude(slice, TERRAIN_ALT_TOLERANCE_METERS);
           for (let k = 0; k < simplified.length; k++) {
-            if (a > 0 && k === 0) continue; // evitar duplicar ancla compartida
+            if (a > 0 && k === 0) continue;
             adaptiveWps.push(simplified[k]);
           }
         }
@@ -4434,11 +4455,27 @@
         }
         preOptimizeWaylinesBackup = null;
         updateWaypointOptimizeBanner(adaptiveWps.length);
+
+        const deltaGround = maxGround - minGround;
+        const addedWps = Math.max(0, adaptiveWps.length - baseWps.length);
+        const statusMsg = deltaGround <= TERRAIN_ALT_TOLERANCE_METERS
+          ? `⛰️ Terreno plano (Δ ${deltaGround.toFixed(1)}m · ${minGround.toFixed(0)}–${maxGround.toFixed(0)}m s.n.m.) · ${adaptiveWps.length} WP`
+          : `⛰️ Relieve DEM: ${minGround.toFixed(0)}–${maxGround.toFixed(0)}m · Vuelo: ${minAlt.toFixed(0)}–${maxAlt.toFixed(0)}m (+${addedWps} WP)`;
+        if (gStatus) {
+          gStatus.style.display = 'block';
+          gStatus.style.color = '#059669';
+          gStatus.textContent = statusMsg;
+        }
         if (window.AndroidBridge && window.AndroidBridge.showToast) {
-          window.AndroidBridge.showToast(`⛰️ Ground adaptativo (±3m): ${adaptiveWps.length} WP · Alt ${minAlt.toFixed(0)}m–${maxAlt.toFixed(0)}m`);
+          window.AndroidBridge.showToast(statusMsg);
         }
       } catch (err) {
         console.warn('Terrain elevation API offline/unavailable:', err);
+        if (gStatus) {
+          gStatus.style.display = 'block';
+          gStatus.style.color = '#d97706';
+          gStatus.textContent = '⚠️ Sin internet para relieve DEM (conecta Wi-Fi para ajustar alturas Ground)';
+        }
       }
     }
 
@@ -4801,6 +4838,10 @@
       AppState.altitudeMode = mode;
       document.getElementById('btn-alt-takeoff').classList.toggle('active', mode === 'takeoff');
       document.getElementById('btn-alt-ground').classList.toggle('active', mode === 'ground');
+      const gStatus = document.getElementById('disp-ground-status');
+      if (gStatus && mode !== 'ground') {
+        gStatus.style.display = 'none';
+      }
       recalculateMission();
     }
 
@@ -6261,6 +6302,7 @@
           var rXs = (r % 2 === 0) ? xs.slice().reverse() : xs;
           rXs.forEach(function (xv) { ctx.beginPath(); ctx.arc(xv, ys[r], 2.5, 0, Math.PI * 2); ctx.fill(); });
         }
+        drawTitleBanner();
         return;
       }
 
@@ -6287,7 +6329,10 @@
         drawTitleBanner();
       }
 
-      // ESRI ArcGIS Satellite World Imagery Map Export
+      // Dibujar trayectoria y nombre de inmediato (sin esperar internet/ESRI)
+      drawWaypointsOverlay();
+
+      // ESRI ArcGIS Satellite World Imagery Map Export (si hay internet, agrega fondo satelital detrás)
       try {
         var r = 6378137.0;
         var xmin = minX * Math.PI / 180 * r;
@@ -6311,13 +6356,8 @@
           ctx.fillRect(0, 0, W, H);
           drawWaypointsOverlay();
         };
-        img.onerror = function () {
-          drawWaypointsOverlay();
-        };
         img.src = esriUrl;
-      } catch (e) {
-        drawWaypointsOverlay();
-      }
+      } catch (e) {}
     }
 
     async function parseKmzWaypoints(b64) {

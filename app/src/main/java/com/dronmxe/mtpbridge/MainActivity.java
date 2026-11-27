@@ -1564,6 +1564,31 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
         }
 
         @JavascriptInterface
+        public String fetchElevationsNative(String latsCsv, String lngsCsv) {
+            try {
+                String urlStr = "https://api.open-meteo.com/v1/elevation?latitude=" + latsCsv + "&longitude=" + lngsCsv;
+                java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(urlStr).openConnection();
+                conn.setConnectTimeout(7000);
+                conn.setReadTimeout(9000);
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("User-Agent", "dronmxE/2.1");
+                int code = conn.getResponseCode();
+                if (code == 200) {
+                    try (InputStream is = conn.getInputStream();
+                         java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+                        byte[] buf = new byte[4096];
+                        int r;
+                        while ((r = is.read(buf)) != -1) baos.write(buf, 0, r);
+                        return new String(baos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "fetchElevationsNative error: " + e.getMessage());
+            }
+            return "";
+        }
+
+        @JavascriptInterface
         public String getGpsLocation() {
             try {
                 android.location.LocationManager lm = (android.location.LocationManager) getSystemService(Context.LOCATION_SERVICE);
