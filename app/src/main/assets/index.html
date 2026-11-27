@@ -2803,6 +2803,17 @@
       font-size: 11px;
       padding: 9px 8px;
     }
+    .ground-alt-badge {
+      background: rgba(15, 23, 42, 0.85) !important;
+      color: #fde047 !important;
+      border: 1px solid rgba(250, 204, 21, 0.6) !important;
+      border-radius: 4px !important;
+      padding: 1px 4px !important;
+      font-size: 9.5px !important;
+      font-weight: 800 !important;
+      box-shadow: none !important;
+    }
+    .ground-alt-badge::before { display: none !important; }
   </style>
 </head>
 
@@ -4170,8 +4181,8 @@
 
     const WARN_RC2_WAYPOINTS = 130;
     const OPTIMIZE_TRIGGER_WAYPOINTS = 120;
-    const TERRAIN_SAMPLE_STEP_METERS = 30;
-    const TERRAIN_ALT_TOLERANCE_METERS = 3.0;
+    const TERRAIN_SAMPLE_STEP_METERS = 25;
+    const TERRAIN_ALT_TOLERANCE_METERS = 2.0;
     let lastWpWarnCount = 0;
     let terrainFetchToken = 0;
     let preOptimizeWaylinesBackup = null;
@@ -4546,14 +4557,24 @@
           color: altColor, weight: 3.5, opacity: 0.95
         }).addTo(flightLinesLayer);
       }
-      wps.forEach(w => {
-        const t = ((w.alt || AppState.altitude) - minAlt) / span;
+      const labelStep = Math.max(1, Math.ceil(wps.length / 18));
+      wps.forEach((w, idx) => {
+        const altVal = (w.alt !== undefined && !isNaN(w.alt)) ? w.alt : AppState.altitude;
+        const t = (altVal - minAlt) / span;
         let altColor = '#22c55e';
         if (t > 0.35 && t <= 0.7) altColor = '#eab308';
         else if (t > 0.7) altColor = '#ef4444';
-        L.circleMarker([w.lat, w.lng], {
-          radius: 4, fillColor: altColor, color: '#ffffff', weight: 1.5, fillOpacity: 1
+        const cm = L.circleMarker([w.lat, w.lng], {
+          radius: 4.5, fillColor: altColor, color: '#ffffff', weight: 1.5, fillOpacity: 1
         }).addTo(flightLinesLayer);
+        if (idx === 0 || idx === wps.length - 1 || idx % labelStep === 0) {
+          cm.bindTooltip(`${Math.round(altVal)}m`, {
+            permanent: true,
+            direction: 'top',
+            offset: [0, -4],
+            className: 'ground-alt-badge'
+          });
+        }
       });
     }
 
@@ -4890,6 +4911,7 @@
 
     function setAltitudeMode(mode) {
       AppState.altitudeMode = mode;
+      terrainFetchToken++;
       document.getElementById('btn-alt-takeoff').classList.toggle('active', mode === 'takeoff');
       document.getElementById('btn-alt-ground').classList.toggle('active', mode === 'ground');
       const gStatus = document.getElementById('disp-ground-status');
@@ -4897,6 +4919,9 @@
         gStatus.style.display = 'none';
       }
       recalculateMission();
+      if (mode === 'takeoff' && window.AndroidBridge && window.AndroidBridge.showToast) {
+        window.AndroidBridge.showToast(`✈️ Modo Take Off: altitud fija ${AppState.altitude}m (${AppState.waylines.length} WP)`);
+      }
     }
 
     function setShutter(speed, elem) {
