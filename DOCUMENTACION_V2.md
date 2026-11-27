@@ -65,6 +65,15 @@ Para que la comunicación MTP con el control RC 2 opere sin inconvenientes:
 
 ## 📜 3. Historial de Versiones y Punto de Restauración
 
+### Versión 2.1 (Noviembre 2026 — Soporte Nativo DJI RC 2, SAF, Miniaturas y KML Inteligente)
+- **Acceso SAF nativo en RC 2 (`Rc2SafStorage.java`)**: Permite autorizar `Android/data/dji.go.v5/files/waypoint` en Android 11 con un toque (`🔓 DJI Fly`) y navega automáticamente a `waypoint` aunque el usuario seleccione una carpeta padre.
+- **Miniaturas reales en RC 2 (`Rc2PreviewGenerator.java`)**: Genera imágenes JPEG 800×480 offline con trayectoria, nombre, WP y fecha en `waypoint/map_preview/<GUID>/<GUID>.jpg` (tanto vía SAF local como por MTP OTG) preservando `image/ShotSnap.json`.
+- **Gestor de almacenamiento RC 2 (`Rc2StorageManager.java`)**: Excluye `kmzTemp`, `capability`, `map_preview` y archivos temporales (`dump_`, `pure_dji_`) evitando misiones fantasma.
+- **Importación inteligente de KML/KMZ**: Conserva el nombre del archivo KML y distingue entre `<Polygon>` (Área), `<LineString>` (Lineal), 1 `<Point>` (Órbita 3D de 50 m) y múltiples `<Point>` (Lineal).
+- **Vuelos en líneas limpias + alerta >130 WP**: 2 waypoints por pasada con disparo continuo `multipleDistance`, `droneEnumValue=91` y alerta visual sin recortar waypoints al pasar de 130 WP.
+- **Estabilidad UI / USB**: Eliminado el polling periódico que recargaba la interfaz cada 2.5 s, filtro del módem interno C5 del RC 2 (`PID 0x1020`), tipografía compacta para pantalla de 5.5" y sincronización garantizada de misiones locales del Planificador.
+- **Pruebas automatizadas (`Rc2SimulationTest.java`)**: Simulación end-to-end del árbol real de `DJI RC 2` validando escaneo, KML, Pure DJI KMZ y generación de miniaturas.
+
 ### Versión 2.0 (Checkpoint Estable - Octubre 2026)
 - **Corrección de Reseteo Local**: Se eliminó la condición estricta de tamaño en `renderLocalMissions()`, evitando que la selección vuelva automáticamente a `Casa.kmz` (541 WP) al seleccionar otra misión.
 - **Visualización y Detección de Ranuras RC 2**: Implementado desbloqueo de escaneo (`finally { isScanning = false; }`) y parser no bloqueante de coordenadas.

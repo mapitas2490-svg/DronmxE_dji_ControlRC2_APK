@@ -339,6 +339,7 @@ public class WpmlKmzBuilder {
             s = s.replace("<wpml:exitOnRCLost>executeLostAction</wpml:exitOnRCLost>",
                     "<wpml:exitOnRCLost>executeLostAction</wpml:exitOnRCLost>\n      <wpml:executeRCLostAction>goHome</wpml:executeRCLostAction>");
         }
+        s = s.replaceAll("<wpml:droneEnumValue>\\s*90\\s*</wpml:droneEnumValue>", "<wpml:droneEnumValue>91</wpml:droneEnumValue>");
         s = s.replaceAll("<wpml:updateTime>\\s*\\d+\\s*</wpml:updateTime>", "<wpml:updateTime>" + System.currentTimeMillis() + "</wpml:updateTime>");
         return s;
     }
@@ -539,7 +540,7 @@ public class WpmlKmzBuilder {
                "      <wpml:takeOffSecurityHeight>20</wpml:takeOffSecurityHeight>\n" +
                "      <wpml:globalTransitionalSpeed>8.0</wpml:globalTransitionalSpeed>\n" +
                "      <wpml:droneInfo>\n" +
-               "        <wpml:droneEnumValue>90</wpml:droneEnumValue>\n" +
+               "        <wpml:droneEnumValue>91</wpml:droneEnumValue>\n" +
                "        <wpml:droneSubEnumValue>0</wpml:droneSubEnumValue>\n" +
                "      </wpml:droneInfo>\n" +
                "    </wpml:missionConfig>\n" +
@@ -575,7 +576,7 @@ public class WpmlKmzBuilder {
         sb.append("      <wpml:takeOffSecurityHeight>20</wpml:takeOffSecurityHeight>\n");
         sb.append("      <wpml:globalTransitionalSpeed>8.0</wpml:globalTransitionalSpeed>\n");
         sb.append("      <wpml:droneInfo>\n");
-        sb.append("        <wpml:droneEnumValue>90</wpml:droneEnumValue>\n");
+        sb.append("        <wpml:droneEnumValue>91</wpml:droneEnumValue>\n");
         sb.append("        <wpml:droneSubEnumValue>0</wpml:droneSubEnumValue>\n");
         sb.append("      </wpml:droneInfo>\n");
         sb.append("    </wpml:missionConfig>\n");

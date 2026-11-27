@@ -63,8 +63,20 @@ public class MtpHelper {
     private final ScheduledExecutorService usbPoller = Executors.newSingleThreadScheduledExecutor();
     private final AtomicBoolean isConnecting = new AtomicBoolean(false);
     private volatile boolean isScanning = false;
+    private volatile Boolean lastReportedConnected = null;
+    private volatile String lastReportedDescription = null;
     private volatile String customWaypointPath = "Android/data/dji.go.v5/files/Waypoint";
     private final List<DeviceSlotInfo> cachedSlots = new ArrayList<>();
+
+    private void emitDeviceStatus(boolean connected, String description) {
+        String safeDesc = description != null ? description : "";
+        if (lastReportedConnected != null && lastReportedConnected == connected && safeDesc.equals(lastReportedDescription)) {
+            return;
+        }
+        lastReportedConnected = connected;
+        lastReportedDescription = safeDesc;
+        callback.onDeviceStatus(connected, safeDesc);
+    }
 
     public void setCustomWaypointPath(String path) {
         this.customWaypointPath = (path != null && !path.trim().isEmpty()) ? path.trim() : "Android/data/dji.go.v5/files/Waypoint";
@@ -157,22 +169,8 @@ public class MtpHelper {
             this.customWaypointPath = "Android/data/dji.go.v5/files/Waypoint";
         }
 
-        // Monitoreo periódico en segundo plano para hot-plug OTG y cambio de modo USB en RC 2
-        usbPoller.scheduleWithFixedDelay(() -> {
-            try {
-                if (!isDeviceConnected() && !isConnecting.get()) {
-                    HashMap<String, UsbDevice> devMap = usbManager.getDeviceList();
-                    if (devMap != null && !devMap.isEmpty()) {
-                        for (UsbDevice d : devMap.values()) {
-                            if (d.getDeviceClass() != UsbConstants.USB_CLASS_HUB) {
-                                findAndConnectDevice();
-                                break;
-                            }
-                        }
-                    }
-                }
-            } catch (Exception ignored) {}
-        }, 1500, 2500, TimeUnit.MILLISECONDS);
+        // No usar polling periódico agresivo: Android notifica por BroadcastReceiver (USB_DEVICE_ATTACHED/DETACHED)
+        // y el usuario tiene el botón manual de ↻ Reconectar. Esto evita que la pantalla se recargue a cada rato.
     }
 
     public void unregister() {
@@ -205,6 +203,11 @@ public class MtpHelper {
         if (dev.getDeviceClass() == UsbConstants.USB_CLASS_HUB) return false;
 
         int vid = dev.getVendorId();
+        int pid = dev.getProductId();
+        // Ignorar módem de radio interno C5 del propio DJI RC 2 (PID 0x1020 no es almacenamiento MTP)
+        if (vid == DJI_VENDOR_ID && pid == 0x1020) {
+            return false;
+        }
         // VIDs conocidos: DJI (11427/0x2CA3), Google MTP (6353/0x18D1), Rockchip (8711/0x2207), MediaTek (3725), Qualcomm (1478)
         if (vid == DJI_VENDOR_ID || vid == 6353 || vid == 8711 || vid == 3725 || vid == 1478) {
             return true;
@@ -277,7 +280,7 @@ public class MtpHelper {
                 }
 
                 if (targetDevice == null) {
-                    callback.onDeviceStatus(false, "RC 2 no detectado");
+                    emitDeviceStatus(false, "RC 2 no detectado");
                     return;
                 }
 
@@ -346,11 +349,11 @@ public class MtpHelper {
         }
 
         if (storageIds == null || storageIds.length == 0) {
-            callback.onDeviceStatus(true, "Conectado (bloqueado)");
+            emitDeviceStatus(true, "Conectado (bloqueado)");
             callback.onLog("[!] RC 2 detectado pero bloqueado. Toca 'Transferencia de Archivos' en la pantalla del control.");
         } else {
             callback.onLog("[OK] DJI RC 2 Conectado con " + storageIds.length + " unidades.");
-            callback.onDeviceStatus(true, "DJI RC 2 Conectado y Listo");
+            emitDeviceStatus(true, "DJI RC 2 Conectado y Listo");
         }
     }
 
@@ -415,14 +418,14 @@ public class MtpHelper {
             }
 
             if (storageIds == null || storageIds.length == 0) {
-                callback.onDeviceStatus(true, "Conectado (bloqueado)");
+                emitDeviceStatus(true, "Conectado (bloqueado)");
                 callback.onLog("[!] RC 2 en espera de permiso. Toca 'Transferencia de Archivos' en la pantalla del control RC 2 y luego pulsa ↻.");
                 isScanning = false;
                 return slots;
             }
 
             // Si encontró unidades, actualizar estado a listo
-            callback.onDeviceStatus(true, "DJI RC 2 Conectado y Listo");
+            emitDeviceStatus(true, "DJI RC 2 Conectado y Listo");
 
             List<Integer> prioritizedIds = getPrioritizedStorageIds(device, storageIds);
             Set<String> seen = new HashSet<>();
@@ -519,27 +522,9 @@ public class MtpHelper {
                                 callback.onLog("[SCAN-SUB] " + name + " -> [" + sbSub.toString() + "]");
                             }
 
-                            if (name.equalsIgnoreCase("map_preview")) {
-                                int[] mpSubs = device.getObjectHandles(storageId, 0, h);
-                                StringBuilder sbMp = new StringBuilder();
-                                if (mpSubs != null) {
-                                    for (int mph : mpSubs) {
-                                        MtpObjectInfo mpInfo = device.getObjectInfo(mph);
-                                        if (mpInfo != null) {
-                                            sbMp.append(mpInfo.getName()).append("(size=").append(mpInfo.getCompressedSize()).append("), ");
-                                            int[] mpChildren = device.getObjectHandles(storageId, 0, mph);
-                                            if (mpChildren != null && mpChildren.length > 0) {
-                                                for (int mpc : mpChildren) {
-                                                    MtpObjectInfo mpcInfo = device.getObjectInfo(mpc);
-                                                    if (mpcInfo != null) {
-                                                        sbMp.append(mpInfo.getName()).append("/").append(mpcInfo.getName()).append("(size=").append(mpcInfo.getCompressedSize()).append("), ");
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                callback.onLog("[MAP-PREVIEW-DETAIL] " + sbMp.toString());
+                            if (name.equalsIgnoreCase("map_preview") || name.equalsIgnoreCase("image") || name.equalsIgnoreCase("cache")
+                                    || name.equalsIgnoreCase("kmzTemp") || name.equalsIgnoreCase("capability")) {
+                                continue;
                             }
 
                             if (slot.kmzHandle != -1) {
@@ -549,13 +534,6 @@ public class MtpHelper {
                                 }
                                 byte[] data = device.getObject(slot.kmzHandle, readSize);
                                 if (data != null && data.length > 0) {
-                                    try {
-                                        File dDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                                        File dumpF = new File(dDir, "dump_" + slot.guid + ".kmz");
-                                        try (FileOutputStream fos = new FileOutputStream(dumpF)) {
-                                            fos.write(data);
-                                        }
-                                    } catch (Exception ignored) {}
                                     KmzParsedInfo pi = parseKmzFast(data);
                                     callback.onLog("[SCAN-PARSE] " + slot.guid + ": name='" + pi.missionName + "', wp=" + pi.wpCount);
                                     slot.wpCount = pi.wpCount;
@@ -872,11 +850,14 @@ public class MtpHelper {
                 callback.onLog("[MTP] Ranura existente localizada en RC 2: " + baseGuid);
             }
 
-            // 5. Limpiar archivos anteriores en la carpeta del slot (KMZ anterior, previews, backups)
+            // 5. Limpiar únicamente los .kmz anteriores dentro del slot (preservando image/ShotSnap.json)
             int[] sub = device.getObjectHandles(storageId, 0, folderHandle);
             if (sub != null && sub.length > 0) {
                 for (int sh : sub) {
-                    deleteMtpObjectRecursive(device, storageId, sh);
+                    MtpObjectInfo sInfo = device.getObjectInfo(sh);
+                    if (sInfo != null && sInfo.getName() != null && sInfo.getName().toLowerCase().endsWith(".kmz")) {
+                        device.deleteObject(sh);
+                    }
                 }
             }
             try { Thread.sleep(80); } catch (Exception ignored) {}
@@ -1013,6 +994,22 @@ public class MtpHelper {
                 callback.onLog("[MTP] Sobreescribiendo slot '" + slotGuid + "' en: " + storageName + "...");
                 boolean ok = injectKmzIntoStorage(device, targetStorageId, targetWaypointHandle, slotGuid, fileToSend);
                 if (ok) {
+                    // Generar y subir miniatura 800x480 a waypoint/map_preview/<GUID>.jpg (como Alos-no/DJI-Mission-Installer)
+                    try {
+                        List<WpmlKmzBuilder.Waypoint> wps = WpmlKmzBuilder.extractWaypoints(fileToSend);
+                        File tempPreview = new File(context.getCacheDir(), baseGuid + "_preview.jpg");
+                        File genPreview = Rc2PreviewGenerator.generateMissionPreviewJpg(tempPreview, missionTitle, wps);
+                        if (genPreview != null && genPreview.exists()) {
+                            boolean prevOk = uploadPreviewToMapPreview(device, targetStorageId, targetWaypointHandle, baseGuid, genPreview);
+                            callback.onLog(prevOk
+                                    ? "[MTP] 🖼️ Miniatura actualizada en map_preview/" + baseGuid + ".jpg"
+                                    : "[WARN] No se pudo subir la miniatura a map_preview/" + baseGuid + ".jpg");
+                            try { genPreview.delete(); } catch (Exception ignored) {}
+                        }
+                    } catch (Exception pEx) {
+                        callback.onLog("[WARN] Error generando miniatura RC 2: " + pEx.getMessage());
+                    }
+
                     callback.onLog("[OK] 🎉 ¡Misión " + localFile.getName() + " sobreescrita con éxito en RC 2!");
                     callback.onLog("[DJI FLY] ⚠️ En el RC 2: si DJI Fly está abierto, ciérralo en apps recientes (desliza hacia arriba) y ábrelo de nuevo para refrescar las misiones.");
                     return true;
@@ -1036,7 +1033,8 @@ public class MtpHelper {
 
     private boolean overwriteLocalWaypointFallback(String slotGuid, File localFile) {
         try {
-            File fileToSend = WpmlKmzBuilder.buildPureDjiKmz(localFile, context.getCacheDir(), slotGuid);
+            String missionTitle = Rc2StorageManager.extractMissionTitleFromFile(localFile);
+            File fileToSend = WpmlKmzBuilder.buildPureDjiKmz(localFile, context.getCacheDir(), missionTitle);
             List<File> candidates = new ArrayList<>();
             candidates.add(new File("/storage/emulated/0/Android/data/dji.go.v5/files/waypoint"));
             candidates.add(new File("/storage/emulated/0/Android/data/dji.go.v5/files/Waypoint"));
@@ -1219,6 +1217,83 @@ public class MtpHelper {
               .append("  size=").append(i.getCompressedSize())
               .append("  mod=").append(new java.util.Date(i.getDateModified() * 1000L)).append("\n");
             if (dir) dumpTree(device, sid, k, indent + "  ", sb, depth + 1);
+        }
+    }
+
+    private boolean uploadPreviewToMapPreview(MtpDevice device, int storageId, int waypointHandle, String baseGuid, File jpgFile) {
+        try {
+            if (device == null || waypointHandle == -1 || jpgFile == null || !jpgFile.exists()) return false;
+            int mapPreviewHandle = -1;
+            int[] wpItems = device.getObjectHandles(storageId, 0, waypointHandle);
+            if (wpItems != null) {
+                for (int h : wpItems) {
+                    MtpObjectInfo info = device.getObjectInfo(h);
+                    if (info != null && info.getName() != null && info.getName().trim().equalsIgnoreCase("map_preview")) {
+                        mapPreviewHandle = h;
+                        break;
+                    }
+                }
+            }
+            if (mapPreviewHandle == -1) {
+                MtpObjectInfo.Builder dirB = new MtpObjectInfo.Builder();
+                dirB.setName("map_preview");
+                dirB.setParent(waypointHandle);
+                dirB.setStorageId(storageId);
+                dirB.setFormat(MtpConstants.FORMAT_ASSOCIATION);
+                MtpObjectInfo created = device.sendObjectInfo(dirB.build());
+                if (created == null) return false;
+                mapPreviewHandle = created.getObjectHandle();
+            }
+
+            // Estructura real del RC 2: waypoint/map_preview/<GUID>/<GUID>.jpg
+            int guidPreviewDirHandle = -1;
+            int[] mpChildren = device.getObjectHandles(storageId, 0, mapPreviewHandle);
+            if (mpChildren != null) {
+                for (int ch : mpChildren) {
+                    MtpObjectInfo cInfo = device.getObjectInfo(ch);
+                    if (cInfo != null && cInfo.getName() != null && cInfo.getName().trim().equalsIgnoreCase(baseGuid)) {
+                        guidPreviewDirHandle = ch;
+                        break;
+                    }
+                }
+            }
+            if (guidPreviewDirHandle == -1) {
+                MtpObjectInfo.Builder subDirB = new MtpObjectInfo.Builder();
+                subDirB.setName(baseGuid);
+                subDirB.setParent(mapPreviewHandle);
+                subDirB.setStorageId(storageId);
+                subDirB.setFormat(MtpConstants.FORMAT_ASSOCIATION);
+                MtpObjectInfo createdSub = device.sendObjectInfo(subDirB.build());
+                if (createdSub == null) return false;
+                guidPreviewDirHandle = createdSub.getObjectHandle();
+            }
+
+            String jpgName = baseGuid + ".jpg";
+            int[] prevItems = device.getObjectHandles(storageId, 0, guidPreviewDirHandle);
+            if (prevItems != null) {
+                for (int ph : prevItems) {
+                    MtpObjectInfo pInfo = device.getObjectInfo(ph);
+                    if (pInfo != null && pInfo.getName() != null && pInfo.getName().toLowerCase().endsWith(".jpg")) {
+                        device.deleteObject(ph);
+                        try { Thread.sleep(60); } catch (Exception ignored) {}
+                    }
+                }
+            }
+
+            MtpObjectInfo.Builder fb = new MtpObjectInfo.Builder();
+            fb.setName(jpgName);
+            fb.setParent(guidPreviewDirHandle);
+            fb.setStorageId(storageId);
+            fb.setCompressedSize(jpgFile.length());
+            fb.setFormat(MtpConstants.FORMAT_EXIF_JPEG);
+
+            MtpObjectInfo sent = device.sendObjectInfo(fb.build());
+            if (sent == null) return false;
+            try (ParcelFileDescriptor pfd = ParcelFileDescriptor.open(jpgFile, ParcelFileDescriptor.MODE_READ_ONLY)) {
+                return device.sendObject(sent.getObjectHandle(), (int) jpgFile.length(), pfd);
+            }
+        } catch (Exception e) {
+            return false;
         }
     }
 

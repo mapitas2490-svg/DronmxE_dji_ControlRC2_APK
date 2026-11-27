@@ -61,6 +61,9 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
     private final List<String> pendingJsCalls = new ArrayList<>();
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
 
+    private static volatile boolean simulateRc2Mode = false;
+    private static volatile String simulatedRc2WaypointPath = null;
+
     private ValueCallback<Uri[]> mUploadMessage;
     private final ActivityResultLauncher<Intent> chromeFilePickerLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
@@ -92,6 +95,29 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
                     Uri uri = result.getData().getData();
                     if (uri != null) {
                         ioExecutor.execute(() -> handleSelectedUri(uri));
+                    }
+                }
+            }
+    );
+
+    private final ActivityResultLauncher<Intent> djiWaypointTreeLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                if (result.getResultCode() == RESULT_OK && result.getData() != null) {
+                    Uri treeUri = result.getData().getData();
+                    if (treeUri != null) {
+                        try {
+                            int flags = result.getData().getFlags()
+                                    & (Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                            if (flags == 0) {
+                                flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+                            }
+                            getContentResolver().takePersistableUriPermission(treeUri, flags);
+                        } catch (Exception ignored) {}
+                        Rc2SafStorage.saveTreeUri(MainActivity.this, treeUri);
+                        onLog("[SAF] ✅ Permiso concedido para carpeta DJI Fly waypoint.");
+                        showToast("✅ Carpeta DJI Fly autorizada. Cargando misiones...");
+                        notifyJs("refreshDeviceSlots();");
                     }
                 }
             }
@@ -225,10 +251,12 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
     @Override
     protected void onResume() {
         super.onResume();
-        // Connect USB off UI thread
-        new Thread(() -> {
-            mtpHelper.findAndConnectDevice();
-        }).start();
+        // Solo buscar USB OTG si NO estamos corriendo localmente en el RC 2 (evita refrescos innecesarios)
+        if (!isDjiRcDevice()) {
+            new Thread(() -> {
+                mtpHelper.findAndConnectDevice();
+            }).start();
+        }
     }
 
     @Override
@@ -240,6 +268,16 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
 
     private void handleIncomingIntent(Intent intent) {
         if (intent == null) return;
+        if (intent.hasExtra("simulate_rc2")) {
+            simulateRc2Mode = intent.getBooleanExtra("simulate_rc2", false);
+        }
+        if (intent.hasExtra("rc2_sim_root")) {
+            String customRoot = intent.getStringExtra("rc2_sim_root");
+            if (customRoot != null && !customRoot.trim().isEmpty()) {
+                simulatedRc2WaypointPath = customRoot.trim();
+                simulateRc2Mode = true;
+            }
+        }
         String action = intent.getAction();
         if (Intent.ACTION_SEND.equals(action)) {
             Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
@@ -288,14 +326,16 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
                 } catch (Exception ignored) {}
             }
 
-            synchronized (availableKmzFiles) {
-                if (!availableKmzFiles.contains(tempFile)) {
-                    availableKmzFiles.add(0, tempFile);
+            if (displayName.toLowerCase().endsWith(".kmz")) {
+                synchronized (availableKmzFiles) {
+                    if (!availableKmzFiles.contains(tempFile)) {
+                        availableKmzFiles.add(0, tempFile);
+                    }
                 }
+                notifyJs("refreshLocalMissions();");
             }
 
-            notifyJs("refreshLocalMissions();");
-            showToast("Misión recibida: " + displayName);
+            showToast("Archivo cargado: " + displayName);
         } catch (Exception e) {
             showToast("Error leyendo archivo: " + e.getMessage());
         }
@@ -357,6 +397,9 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
     }
 
     public static boolean isDjiRcDevice() {
+        if (simulateRc2Mode) {
+            return true;
+        }
         String manufacturer = Build.MANUFACTURER != null ? Build.MANUFACTURER.toUpperCase() : "";
         String model = Build.MODEL != null ? Build.MODEL.toUpperCase() : "";
         String product = Build.PRODUCT != null ? Build.PRODUCT.toUpperCase() : "";
@@ -364,7 +407,9 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
         String hardware = Build.HARDWARE != null ? Build.HARDWARE.toUpperCase() : "";
 
         if (manufacturer.contains("DJI") || model.contains("RC 2") || model.contains("RC2")
-                || model.contains("RM330") || product.contains("DJI") || brand.contains("DJI")
+                || model.contains("RM330") || model.contains("RC331") || model.contains("RM331")
+                || model.contains("TK11") || model.contains("KATMAI") || product.contains("KATMAI")
+                || product.contains("DJI") || brand.contains("DJI")
                 || hardware.contains("DJI")) {
             return true;
         }
@@ -374,6 +419,20 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
         return djiSys.exists() || djiSys2.exists();
     }
 
+    private static List<File> getRc2WaypointCandidateDirs() {
+        List<File> dirs = new ArrayList<>();
+        if (simulatedRc2WaypointPath != null && !simulatedRc2WaypointPath.isEmpty()) {
+            dirs.add(new File(simulatedRc2WaypointPath));
+        }
+        if (simulateRc2Mode) {
+            dirs.add(new File(Environment.getExternalStorageDirectory(), "dronmxE_rc2_sim/Android/data/dji.go.v5/files/waypoint"));
+        }
+        for (String p : Rc2StorageManager.DEFAULT_DJI_WAYPOINT_DIRS) {
+            dirs.add(new File(p));
+        }
+        return dirs;
+    }
+
     public class BridgeInterface {
 
         @JavascriptInterface
@@ -381,53 +440,50 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
             return MainActivity.isDjiRcDevice();
         }
 
-        private List<MtpHelper.DeviceSlotInfo> getLocalRc2DownloadSlots() {
-            List<MtpHelper.DeviceSlotInfo> list = new ArrayList<>();
-            try {
-                File downloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                if (downloadDir != null && downloadDir.exists() && downloadDir.isDirectory()) {
-                    File[] files = downloadDir.listFiles((d, name) -> name != null && name.toLowerCase().endsWith(".kmz")
-                            && !name.startsWith("pure_dji_") && !name.startsWith("rc2_dl_"));
-                    if (files != null) {
-                        java.util.Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
-                        for (File f : files) {
-                            MtpHelper.DeviceSlotInfo slot = new MtpHelper.DeviceSlotInfo();
-                            String fname = f.getName();
-                            slot.guid = fname.endsWith(".kmz") ? fname.substring(0, fname.length() - 4) : fname;
-                            slot.displayName = slot.guid;
-                            slot.dateModified = f.lastModified();
-                            slot.size = f.length();
+        @JavascriptInterface
+        public void requestDjiWaypointAccess() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                                Uri.parse(Rc2SafStorage.INITIAL_DJI_WAYPOINT_DOC_URI));
+                    }
+                    djiWaypointTreeLauncher.launch(intent);
+                } catch (Exception e) {
+                    showToast("Error abriendo selector SAF: " + e.getMessage());
+                }
+            });
+        }
 
-                            if (f.length() > 0 && f.length() < 5000000 && mtpHelper != null) {
-                                try (FileInputStream fis = new FileInputStream(f)) {
-                                    byte[] data = new byte[(int) f.length()];
-                                    int read = 0;
-                                    while (read < data.length) {
-                                        int r = fis.read(data, read, data.length - read);
-                                        if (r == -1) break;
-                                        read += r;
-                                    }
-                                    MtpHelper.KmzParsedInfo pi = mtpHelper.parseKmzFast(data);
-                                    if (pi != null) {
-                                        if (pi.missionName != null && !pi.missionName.trim().isEmpty() && !pi.missionName.equalsIgnoreCase("Document")) {
-                                            slot.displayName = pi.missionName.trim();
-                                        }
-                                        slot.wpCount = pi.wpCount;
-                                        slot.coords = pi.coords;
-                                        if (slot.coords == null || slot.coords.isEmpty()) {
-                                            slot.base64 = android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP);
-                                        }
-                                    }
-                                } catch (Exception ignored) {}
-                            }
-                            list.add(slot);
-                        }
+        private List<MtpHelper.DeviceSlotInfo> getLocalRc2DownloadSlots() {
+            // 0. Si el usuario ya autorizó la carpeta DJI Fly waypoint vía SAF (Android 11), leer directamente de ahí
+            Uri savedTree = Rc2SafStorage.getSavedTreeUri(MainActivity.this);
+            if (savedTree != null) {
+                List<MtpHelper.DeviceSlotInfo> safSlots = Rc2SafStorage.scanWaypointTree(MainActivity.this, savedTree);
+                if (!safSlots.isEmpty()) {
+                    onLog("[RC2-SAF] Ranuras reales de DJI Fly detectadas (" + safSlots.size() + ")");
+                    return safSlots;
+                }
+            }
+
+            // 1. Escanear la carpeta real (o simulada) de DJI Fly Waypoint en el RC 2
+            for (File wpDir : getRc2WaypointCandidateDirs()) {
+                if (wpDir != null && wpDir.exists()) {
+                    List<MtpHelper.DeviceSlotInfo> djiSlots = Rc2StorageManager.scanWaypointDirectory(wpDir);
+                    if (!djiSlots.isEmpty()) {
+                        onLog("[RC2] Ranuras reales de DJI Fly detectadas (" + djiSlots.size() + ") en: " + wpDir.getAbsolutePath());
+                        return djiSlots;
                     }
                 }
-            } catch (Exception e) {
-                Log.e(TAG, "Error listando misiones en Download: " + e.getMessage());
             }
-            return list;
+
+            onLog("[RC2] Falta autorizar la carpeta Android/data/dji.go.v5/files/waypoint (pulsa 'Autorizar carpeta DJI Fly').");
+            return new ArrayList<>();
         }
 
         @JavascriptInterface
@@ -515,6 +571,8 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
                     File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
                     File doc = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
 
+                    searchDirs.add(getExternalFilesDir(null));
+                    searchDirs.add(getFilesDir());
                     searchDirs.add(dl);
                     searchDirs.add(new File(dl, "dronmxE"));
                     searchDirs.add(doc);
@@ -540,7 +598,7 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
                         File[] list = dir.listFiles();
                         if (list != null) {
                             for (File f : list) {
-                                if (f.isFile() && f.getName().toLowerCase().endsWith(".kmz") && !f.getName().startsWith("pure_dji_") && !f.getName().startsWith("rc2_dl_")) {
+                                if (f.isFile() && f.getName().toLowerCase().endsWith(".kmz") && !f.getName().startsWith("pure_dji_") && !f.getName().startsWith("rc2_dl_") && !f.getName().startsWith("dump_")) {
                                     boolean duplicate = false;
                                     for (File existing : availableKmzFiles) {
                                         if (existing.getAbsolutePath().equalsIgnoreCase(f.getAbsolutePath()) ||
@@ -811,51 +869,24 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
                     boolean ok = false;
 
                     if (isRc) {
-                        onLog("[RC2] Copiando localmente a DJI Fly: " + targetFile.getName() + " -> " + slotGuid);
-                        String[] directDjiDirs = new String[]{
-                            "/storage/emulated/0/Android/data/dji.go.v5/files/waypoint",
-                            "/storage/emulated/0/Android/data/dji.go.v5/files/Waypoint",
-                            "/sdcard/Android/data/dji.go.v5/files/waypoint",
-                            "/sdcard/Android/data/dji.go.v5/files/Waypoint"
-                        };
-                        for (String djiRootPath : directDjiDirs) {
-                            try {
-                                File djiRoot = new File(djiRootPath);
-                                if (djiRoot.exists() && djiRoot.isDirectory()) {
-                                    File slotFolder = new File(djiRoot, slotGuid);
-                                    if (!slotFolder.exists()) slotFolder.mkdirs();
-
-                                    // Limpiar archivos anteriores en la ranura
-                                    File[] oldFiles = slotFolder.listFiles();
-                                    if (oldFiles != null) {
-                                        for (File of : oldFiles) {
-                                            if (of.getName().toLowerCase().endsWith(".kmz") || of.getName().toLowerCase().endsWith(".jpg") || of.getName().toLowerCase().endsWith(".png")) {
-                                                try { of.delete(); } catch (Exception ignored) {}
-                                            }
-                                        }
-                                    }
-
-                                    File slotKmz = new File(slotFolder, slotGuid + ".kmz");
-                                    try (FileInputStream in = new FileInputStream(targetFile);
-                                         FileOutputStream out = new FileOutputStream(slotKmz)) {
-                                        byte[] buf = new byte[8192];
-                                        int len;
-                                        while ((len = in.read(buf)) > 0) out.write(buf, 0, len);
-                                        ok = true;
-                                    } catch (Exception ex) {
-                                        Process p = Runtime.getRuntime().exec(new String[]{
-                                            "sh", "-c", "cp -f \"" + targetFile.getAbsolutePath() + "\" \"" + slotKmz.getAbsolutePath() + "\" && chmod 666 \"" + slotKmz.getAbsolutePath() + "\""
-                                        });
-                                        p.waitFor();
-                                        if (slotKmz.exists() && slotKmz.length() > 0) ok = true;
-                                    }
+                        onLog("[RC2] Empaquetando Pure DJI KMZ (WPML 1.0.6) y copiando a DJI Fly: " + targetFile.getName() + " -> " + slotGuid);
+                        Uri savedTree = Rc2SafStorage.getSavedTreeUri(MainActivity.this);
+                        if (savedTree != null) {
+                            ok = Rc2SafStorage.overwriteSlotInTree(MainActivity.this, savedTree, slotGuid, targetFile, getCacheDir());
+                            if (ok) {
+                                onLog("[RC2-SAF] ✅ Misión y miniatura sobreescritas en DJI Fly: " + slotGuid);
+                            }
+                        }
+                        if (!ok) {
+                            for (File djiRoot : getRc2WaypointCandidateDirs()) {
+                                if (djiRoot != null && djiRoot.exists() && djiRoot.isDirectory()) {
+                                    ok = Rc2StorageManager.overwriteSlotInDirectory(djiRoot, slotGuid, targetFile, getCacheDir());
                                     if (ok) {
-                                        slotKmz.setLastModified(System.currentTimeMillis());
-                                        slotFolder.setLastModified(System.currentTimeMillis());
-                                        break; // Detener: Escrito en la primera carpeta válida, no duplicar
+                                        onLog("[RC2] ✅ Misión sobreescrita en " + djiRoot.getAbsolutePath() + "/" + slotGuid);
+                                        break;
                                     }
                                 }
-                            } catch (Exception ignored) {}
+                            }
                         }
                     } else {
                         onLog("[MTP] Iniciando inyección de " + targetFile.getName() + " hacia ranura " + slotGuid);
@@ -1383,53 +1414,92 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
                     }
                 }
 
-                File downloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                if (!downloadDir.exists()) downloadDir.mkdirs();
+                String safeMissionName = (missionName != null && !missionName.trim().isEmpty())
+                        ? missionName.trim().replaceAll("(?i)\\.(kmz|kml)$", "").replaceAll("[\\\\/:*?\"<>|]", "_").trim()
+                        : ("Mision_" + System.currentTimeMillis());
+                if (safeMissionName.isEmpty()) safeMissionName = "Mision_" + System.currentTimeMillis();
 
-                // 1. Guardar en /sdcard/Download/{missionName}.kmz
-                File kmzFile = new File(downloadDir, missionName + ".kmz");
-                try (FileOutputStream fos = new FileOutputStream(kmzFile)) {
+                File primarySavedFile = null;
+                List<String> scanPaths = new ArrayList<>();
+
+                // 1. Siempre guardar copia garantizada en almacenamiento privado externo de la app (no requiere permiso especial en Android 11+ / RC 2)
+                File appExtDir = getExternalFilesDir(null);
+                if (appExtDir == null) appExtDir = getFilesDir();
+                if (!appExtDir.exists()) appExtDir.mkdirs();
+                File kmzAppFile = new File(appExtDir, safeMissionName + ".kmz");
+                try (FileOutputStream fos = new FileOutputStream(kmzAppFile)) {
                     fos.write(decodedBytes);
                     fos.flush();
+                    primarySavedFile = kmzAppFile;
+                    scanPaths.add(kmzAppFile.getAbsolutePath());
+                } catch (Exception ignored) {}
+
+                // 2. Guardar en /sdcard/Download/{safeMissionName}.kmz
+                File kmzFile = null;
+                File kmzDronmxe = null;
+                try {
+                    File downloadDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    if (!downloadDir.exists()) downloadDir.mkdirs();
+                    kmzFile = new File(downloadDir, safeMissionName + ".kmz");
+                    try (FileOutputStream fos = new FileOutputStream(kmzFile)) {
+                        fos.write(decodedBytes);
+                        fos.flush();
+                        primarySavedFile = kmzFile;
+                        scanPaths.add(kmzFile.getAbsolutePath());
+                    }
+
+                    // 3. Guardar también en /sdcard/Download/dronmxE/{safeMissionName}.kmz
+                    File dronmxeDir = new File(downloadDir, "dronmxE");
+                    if (!dronmxeDir.exists()) dronmxeDir.mkdirs();
+                    kmzDronmxe = new File(dronmxeDir, safeMissionName + ".kmz");
+                    try (FileOutputStream fos = new FileOutputStream(kmzDronmxe)) {
+                        fos.write(decodedBytes);
+                        fos.flush();
+                        scanPaths.add(kmzDronmxe.getAbsolutePath());
+                    } catch (Exception ignored) {}
+                } catch (Exception dlEx) {
+                    onLog("[WARN] Sin permiso de escritura en /Download público; guardado en almacenamiento interno de dronmxE: " + dlEx.getMessage());
                 }
 
-                // 2. Guardar también en /sdcard/Download/dronmxE/{missionName}.kmz
-                File dronmxeDir = new File(downloadDir, "dronmxE");
-                if (!dronmxeDir.exists()) dronmxeDir.mkdirs();
-                File kmzDronmxe = new File(dronmxeDir, missionName + ".kmz");
-                try (FileOutputStream fos = new FileOutputStream(kmzDronmxe)) {
-                    fos.write(decodedBytes);
-                    fos.flush();
-                } catch (Exception ignored) {}
+                if (primarySavedFile == null || !primarySavedFile.exists()) {
+                    throw new java.io.IOException("No se pudo escribir el archivo KMZ en ningún almacenamiento.");
+                }
 
                 // Notificar al MediaScanner inmediatamente
                 try {
-                    MediaScannerConnection.scanFile(MainActivity.this,
-                        new String[]{kmzFile.getAbsolutePath(), kmzDronmxe.getAbsolutePath()},
-                        new String[]{"application/vnd.google-earth.kmz", "application/vnd.google-earth.kmz"},
-                        null);
+                    if (!scanPaths.isEmpty()) {
+                        String[] pathsArr = scanPaths.toArray(new String[0]);
+                        String[] mimesArr = new String[pathsArr.length];
+                        java.util.Arrays.fill(mimesArr, "application/vnd.google-earth.kmz");
+                        MediaScannerConnection.scanFile(MainActivity.this, pathsArr, mimesArr, null);
+                    }
                 } catch (Exception ignored) {}
 
                 boolean isRc = MainActivity.isDjiRcDevice();
 
                 synchronized (availableKmzFiles) {
-                    if (kmzDronmxe != null && !availableKmzFiles.contains(kmzDronmxe)) {
+                    if (kmzAppFile.exists() && !availableKmzFiles.contains(kmzAppFile)) {
+                        availableKmzFiles.add(0, kmzAppFile);
+                    }
+                    if (kmzDronmxe != null && kmzDronmxe.exists() && !availableKmzFiles.contains(kmzDronmxe)) {
                         availableKmzFiles.add(0, kmzDronmxe);
                     }
-                    if (!availableKmzFiles.contains(kmzFile)) {
+                    if (kmzFile != null && kmzFile.exists() && !availableKmzFiles.contains(kmzFile)) {
                         availableKmzFiles.add(0, kmzFile);
                     }
                 }
 
-                result.put("downloadPath", kmzFile.getAbsolutePath());
+                result.put("downloadPath", primarySavedFile.getAbsolutePath());
+                result.put("missionName", safeMissionName);
                 result.put("success", true);
 
                 fetchLocalMissionsAsync();
 
+                final String toastName = safeMissionName;
                 runOnUiThread(() -> {
-                    String msg = isRc 
-                        ? "✅ Misión guardada en Almacenamiento interno/Download"
-                        : "✅ Misión exportada a Download/" + missionName + ".kmz";
+                    String msg = isRc
+                        ? "✅ Misión '" + toastName + "' guardada en RC 2"
+                        : "✅ Misión exportada: " + toastName + ".kmz";
                     Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show();
                     notifyJs("refreshLocalMissions();");
                 });

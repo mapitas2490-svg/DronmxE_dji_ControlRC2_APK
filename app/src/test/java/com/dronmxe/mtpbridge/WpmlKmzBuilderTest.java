@@ -111,9 +111,10 @@ public class WpmlKmzBuilderTest {
         // 2. Validar compatibilidad con DJI Fly / RC 2 (wpmz/template.kml y wpmz/waylines.wpml con ejecución completa)
         assertTrue("El KMZ generado debe contener wpmz/template.kml", hasTemplate);
         assertTrue("El KMZ generado debe contener wpmz/waylines.wpml", hasWaylines);
-        assertTrue("template.kml debe incluir xmlns:wpml de DJI", templateXml.contains("xmlns:wpml=\"http://www.dji.com/wpmz/1.0.3\""));
+        assertTrue("template.kml debe incluir xmlns:wpml 1.0.6 de DJI", templateXml.contains("xmlns:wpml=\"http://www.dji.com/wpmz/1.0.6\""));
         assertTrue("template.kml debe incluir missionConfig", templateXml.contains("<wpml:missionConfig>"));
-        assertTrue("waylines.wpml debe incluir xmlns:wpml de DJI", waylinesXml.contains("xmlns:wpml=\"http://www.dji.com/wpmz/1.0.3\""));
+        assertTrue("template.kml debe usar droneEnumValue 91 para RC 2", templateXml.contains("<wpml:droneEnumValue>91</wpml:droneEnumValue>"));
+        assertTrue("waylines.wpml debe incluir xmlns:wpml 1.0.6 de DJI", waylinesXml.contains("xmlns:wpml=\"http://www.dji.com/wpmz/1.0.6\""));
         assertTrue("waylines.wpml debe contener Placemarks para ejecución en DJI Fly", waylinesXml.contains("<Placemark>"));
         assertTrue("waylines.wpml debe definir executeHeight", waylinesXml.contains("<wpml:executeHeight>50.00</wpml:executeHeight>"));
         assertTrue("waylines.wpml debe definir waypointSpeed", waylinesXml.contains("<wpml:waypointSpeed>8.0</wpml:waypointSpeed>"));
