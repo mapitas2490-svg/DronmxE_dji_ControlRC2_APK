@@ -2901,6 +2901,15 @@
             </div>
           </div>
 
+          <!-- Optional RC 2 Waypoint Optimizer Banner (appears when > 120 WP) -->
+          <div id="wp-optimize-banner" style="display:none; background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.45); border-radius:8px; padding:7px 9px; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">
+            <span id="wp-optimize-text" style="font-size:0.72rem; font-weight:700; color:#b45309;">⚠️ Más de 120 WP</span>
+            <div style="display:flex; gap:5px; align-items:center;">
+              <button id="btn-wp-optimize" type="button" onclick="optimizeWaylinesForRc2(115)" style="background:linear-gradient(135deg,#f59e0b,#d97706); color:#fff; border:none; border-radius:6px; padding:5px 9px; font-size:0.72rem; font-weight:800; cursor:pointer;">⚡ Optimizar a 115 WP</button>
+              <button id="btn-wp-restore" type="button" onclick="restoreUnoptimizedWaylines()" style="display:none; background:#e2e8f0; color:#1e293b; border:none; border-radius:6px; padding:5px 8px; font-size:0.70rem; font-weight:700; cursor:pointer;">↺ Restaurar</button>
+            </div>
+          </div>
+
           <!-- Camera Model -->
           <div class="config-group">
             <label class="config-label">Cámara</label>
@@ -4122,10 +4131,161 @@
     }
 
     const WARN_RC2_WAYPOINTS = 130;
+    const OPTIMIZE_TRIGGER_WAYPOINTS = 120;
     const TERRAIN_SAMPLE_STEP_METERS = 30;
     const TERRAIN_ALT_TOLERANCE_METERS = 3.0;
     let lastWpWarnCount = 0;
     let terrainFetchToken = 0;
+    let preOptimizeWaylinesBackup = null;
+
+    function updateWaypointOptimizeBanner(wpCount) {
+      const banner = document.getElementById('wp-optimize-banner');
+      const txt = document.getElementById('wp-optimize-text');
+      const btnOpt = document.getElementById('btn-wp-optimize');
+      const btnRes = document.getElementById('btn-wp-restore');
+      if (!banner) return;
+
+      if (wpCount > OPTIMIZE_TRIGGER_WAYPOINTS) {
+        banner.style.display = 'flex';
+        if (txt) txt.textContent = `⚠️ ${wpCount} WP (>120 para RC 2)`;
+        if (btnOpt) btnOpt.style.display = 'inline-block';
+        if (btnRes) btnRes.style.display = preOptimizeWaylinesBackup ? 'inline-block' : 'none';
+      } else if (preOptimizeWaylinesBackup && preOptimizeWaylinesBackup.length > wpCount) {
+        banner.style.display = 'flex';
+        if (txt) txt.textContent = `✅ Optimizado: ${preOptimizeWaylinesBackup.length} → ${wpCount} WP`;
+        if (btnOpt) btnOpt.style.display = 'none';
+        if (btnRes) btnRes.style.display = 'inline-block';
+      } else {
+        banner.style.display = 'none';
+      }
+    }
+
+    function computePointToSegment3DCost(prev, curr, next) {
+      const mPerDegLat = 111320;
+      const mPerDegLng = 111320 * Math.cos(curr.lat * Math.PI / 180);
+      const ax = (prev.lng - curr.lng) * mPerDegLng;
+      const ay = (prev.lat - curr.lat) * mPerDegLat;
+      const bx = (next.lng - curr.lng) * mPerDegLng;
+      const by = (next.lat - curr.lat) * mPerDegLat;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const segLenSq = dx * dx + dy * dy;
+      let t = 0.5;
+      let dXY = 0;
+      if (segLenSq > 1e-6) {
+        t = Math.max(0, Math.min(1, (-ax * dx - ay * dy) / segLenSq));
+        const px = ax + t * dx;
+        const py = ay + t * dy;
+        dXY = Math.sqrt(px * px + py * py);
+      } else {
+        dXY = Math.sqrt(ax * ax + ay * ay);
+      }
+      const altPrev = (prev.alt !== undefined) ? prev.alt : (AppState.altitude || 80);
+      const altNext = (next.alt !== undefined) ? next.alt : (AppState.altitude || 80);
+      const altCurr = (curr.alt !== undefined) ? curr.alt : (AppState.altitude || 80);
+      const interpAlt = altPrev + (altNext - altPrev) * t;
+      const dZ = altCurr - interpAlt;
+      // Regla de seguridad de terreno: los picos hacia arriba (dZ > 0) tienen mayor peso para no acercarse al suelo
+      const zWeight = dZ > 0 ? 2.5 : 1.2;
+      return { cost: dXY + Math.abs(dZ) * zWeight, dXY, dZ: Math.abs(dZ) };
+    }
+
+    function optimizeWaylines3DSafe(waylines, targetCount = 115) {
+      if (!waylines || waylines.length <= targetCount || targetCount < 2) {
+        return { waylines: waylines ? waylines.slice() : [], maxAltDev: 0, maxXyDev: 0 };
+      }
+      const list = waylines.map(w => ({ ...w }));
+      let maxAltDev = 0;
+      let maxXyDev = 0;
+      while (list.length > targetCount && list.length > 2) {
+        let bestIdx = 1;
+        let bestMetrics = computePointToSegment3DCost(list[0], list[1], list[2]);
+        for (let i = 2; i < list.length - 1; i++) {
+          const m = computePointToSegment3DCost(list[i - 1], list[i], list[i + 1]);
+          if (m.cost < bestMetrics.cost) {
+            bestMetrics = m;
+            bestIdx = i;
+          }
+        }
+        if (bestMetrics.dZ > maxAltDev) maxAltDev = bestMetrics.dZ;
+        if (bestMetrics.dXY > maxXyDev) maxXyDev = bestMetrics.dXY;
+        list.splice(bestIdx, 1);
+      }
+      return { waylines: list, maxAltDev, maxXyDev };
+    }
+
+    function optimizeWaylinesForRc2(targetCount = 115) {
+      if (!AppState.waylines || AppState.waylines.length <= targetCount) return;
+      if (!preOptimizeWaylinesBackup) {
+        preOptimizeWaylinesBackup = AppState.waylines.map(w => ({ ...w }));
+      }
+      const origCount = AppState.waylines.length;
+      const res = optimizeWaylines3DSafe(AppState.waylines, targetCount);
+      AppState.waylines = res.waylines;
+
+      if (AppState.altitudeMode === 'ground') {
+        let minAlt = Infinity, maxAlt = -Infinity;
+        AppState.waylines.forEach(w => {
+          const a = w.alt !== undefined ? w.alt : AppState.altitude;
+          if (a < minAlt) minAlt = a;
+          if (a > maxAlt) maxAlt = a;
+        });
+        renderTerrainColoredFlightLines(AppState.waylines, minAlt, maxAlt);
+      } else {
+        flightLinesLayer.clearLayers();
+        const latlngs = AppState.waylines.map(w => L.latLng(w.lat, w.lng));
+        L.polyline(latlngs, { color: '#ffd54f', weight: 2.5, opacity: 0.95 }).addTo(flightLinesLayer);
+        AppState.waylines.forEach(w => {
+          L.circleMarker([w.lat, w.lng], { radius: 3.5, fillColor: '#ffd54f', color: '#1e293b', weight: 1, fillOpacity: 1 }).addTo(flightLinesLayer);
+        });
+      }
+
+      const wpEl = document.getElementById('stat-waypoints');
+      if (wpEl) {
+        wpEl.style.color = '';
+        wpEl.textContent = String(AppState.waylines.length);
+      }
+      updateWaypointOptimizeBanner(AppState.waylines.length);
+      const msg = `⚡ Optimizado: ${origCount} → ${AppState.waylines.length} WP (desv. máx. Z: ${res.maxAltDev.toFixed(1)} m)`;
+      if (window.AndroidBridge && window.AndroidBridge.showToast) {
+        window.AndroidBridge.showToast(msg);
+      } else {
+        alert(msg);
+      }
+    }
+
+    function restoreUnoptimizedWaylines() {
+      if (!preOptimizeWaylinesBackup) return;
+      AppState.waylines = preOptimizeWaylinesBackup.map(w => ({ ...w }));
+      preOptimizeWaylinesBackup = null;
+      if (AppState.altitudeMode === 'ground') {
+        let minAlt = Infinity, maxAlt = -Infinity;
+        AppState.waylines.forEach(w => {
+          const a = w.alt !== undefined ? w.alt : AppState.altitude;
+          if (a < minAlt) minAlt = a;
+          if (a > maxAlt) maxAlt = a;
+        });
+        renderTerrainColoredFlightLines(AppState.waylines, minAlt, maxAlt);
+      } else {
+        flightLinesLayer.clearLayers();
+        const latlngs = AppState.waylines.map(w => L.latLng(w.lat, w.lng));
+        L.polyline(latlngs, { color: '#ffd54f', weight: 2.5, opacity: 0.95 }).addTo(flightLinesLayer);
+        AppState.waylines.forEach(w => {
+          L.circleMarker([w.lat, w.lng], { radius: 3.5, fillColor: '#ffd54f', color: '#1e293b', weight: 1, fillOpacity: 1 }).addTo(flightLinesLayer);
+        });
+      }
+      const wpEl = document.getElementById('stat-waypoints');
+      if (wpEl) {
+        if (AppState.waylines.length > WARN_RC2_WAYPOINTS) {
+          wpEl.style.color = '#ef4444';
+          wpEl.textContent = `⚠️ ${AppState.waylines.length}`;
+        } else {
+          wpEl.style.color = '';
+          wpEl.textContent = String(AppState.waylines.length);
+        }
+      }
+      updateWaypointOptimizeBanner(AppState.waylines.length);
+    }
 
     function buildTerrainProfileSamples(baseWps, stepMeters = TERRAIN_SAMPLE_STEP_METERS) {
       if (!baseWps || baseWps.length < 2) return [];
@@ -4256,6 +4416,8 @@
             wpEl.textContent = String(adaptiveWps.length);
           }
         }
+        preOptimizeWaylinesBackup = null;
+        updateWaypointOptimizeBanner(adaptiveWps.length);
         if (window.AndroidBridge && window.AndroidBridge.showToast) {
           window.AndroidBridge.showToast(`⛰️ Ground adaptativo (±3m): ${adaptiveWps.length} WP · Alt ${minAlt.toFixed(0)}m–${maxAlt.toFixed(0)}m`);
         }
@@ -4457,6 +4619,8 @@
         if (wpEl) wpEl.style.color = '';
       }
       lastWpWarnCount = gridWaypoints.length;
+      preOptimizeWaylinesBackup = null;
+      updateWaypointOptimizeBanner(gridWaypoints.length);
     }
 
     function updateStatDisplay(time, dist, area, wps, gsd) {
