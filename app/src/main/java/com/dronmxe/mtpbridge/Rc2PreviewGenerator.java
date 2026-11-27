@@ -25,8 +25,8 @@ import java.util.Locale;
  */
 public class Rc2PreviewGenerator {
 
-    public static final int PREVIEW_WIDTH = 800;
-    public static final int PREVIEW_HEIGHT = 480;
+    public static final int PREVIEW_WIDTH = 600;
+    public static final int PREVIEW_HEIGHT = 400;
 
     public static File generateMissionPreviewJpg(File outputFile, String missionName, List<WpmlKmzBuilder.Waypoint> waypoints) {
         if (outputFile == null) return null;
@@ -70,7 +70,7 @@ public class Rc2PreviewGenerator {
                 double spanLat = Math.max(1e-6, maxLat - minLat);
                 double spanLon = Math.max(1e-6, maxLon - minLon);
 
-                float padL = 70f, padR = 70f, padT = 95f, padB = 95f;
+                float padL = 55f, padR = 55f, padT = 132f, padB = 34f;
                 float drawW = PREVIEW_WIDTH - padL - padR;
                 float drawH = PREVIEW_HEIGHT - padT - padB;
                 double scale = Math.min(drawW / spanLon, drawH / spanLat);
@@ -119,43 +119,42 @@ public class Rc2PreviewGenerator {
                 canvas.drawCircle(lastX, lastY, 10f, endPaint);
             }
 
-            // 3. Nombre del KML GRANDE y CENTRADO (zona segura central que DJI Fly no recorta en la lista de Waypoints)
+            // 3. Nombre del KML GRANDE en la parte SUPERIOR (tamaño nativo 600x400 px, trayectoria libre abajo)
             String clippedTitle = safeTitle.length() > 26 ? (safeTitle.substring(0, 23) + "...") : safeTitle;
-            float titleSize = clippedTitle.length() > 18 ? 40f : (clippedTitle.length() > 12 ? 48f : 56f);
+            float titleSize = clippedTitle.length() > 20 ? 30f : (clippedTitle.length() > 14 ? 36f : 42f);
 
             Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             titlePaint.setColor(Color.WHITE);
             titlePaint.setTextSize(titleSize);
             titlePaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             titlePaint.setTextAlign(Paint.Align.CENTER);
-            titlePaint.setShadowLayer(8f, 0f, 3f, Color.BLACK);
+            titlePaint.setShadowLayer(6f, 0f, 2f, Color.BLACK);
 
             Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             subPaint.setColor(Color.rgb(167, 243, 208));
-            subPaint.setTextSize(24f);
+            subPaint.setTextSize(20f);
             subPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             subPaint.setTextAlign(Paint.Align.CENTER);
             String dateStr = new SimpleDateFormat("dd/MM HH:mm", Locale.US).format(new Date());
             String subText = wpCount + " WP  •  " + dateStr;
 
             float textW = Math.max(titlePaint.measureText(clippedTitle), subPaint.measureText(subText));
-            float pillHalfW = Math.min(PREVIEW_WIDTH * 0.46f, (textW * 0.5f) + 34f);
+            float pillHalfW = Math.min(PREVIEW_WIDTH * 0.47f, (textW * 0.5f) + 26f);
             float centerX = PREVIEW_WIDTH / 2f;
-            float centerY = PREVIEW_HEIGHT / 2f;
-            RectF pillRect = new RectF(centerX - pillHalfW, centerY - 62f, centerX + pillHalfW, centerY + 62f);
+            RectF pillRect = new RectF(centerX - pillHalfW, 18f, centerX + pillHalfW, 114f);
 
             Paint pillBg = new Paint(Paint.ANTI_ALIAS_FLAG);
-            pillBg.setColor(Color.argb(205, 10, 18, 32));
-            canvas.drawRoundRect(pillRect, 20f, 20f, pillBg);
+            pillBg.setColor(Color.argb(215, 10, 18, 32));
+            canvas.drawRoundRect(pillRect, 16f, 16f, pillBg);
 
             Paint pillBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
             pillBorder.setStyle(Paint.Style.STROKE);
             pillBorder.setColor(Color.rgb(16, 185, 129));
-            pillBorder.setStrokeWidth(3.5f);
-            canvas.drawRoundRect(pillRect, 20f, 20f, pillBorder);
+            pillBorder.setStrokeWidth(3f);
+            canvas.drawRoundRect(pillRect, 16f, 16f, pillBorder);
 
-            canvas.drawText(clippedTitle, centerX, centerY + 4f, titlePaint);
-            canvas.drawText(subText, centerX, centerY + 42f, subPaint);
+            canvas.drawText(clippedTitle, centerX, 66f, titlePaint);
+            canvas.drawText(subText, centerX, 98f, subPaint);
 
             File parent = outputFile.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
