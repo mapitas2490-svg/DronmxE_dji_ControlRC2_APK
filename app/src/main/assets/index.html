@@ -4554,34 +4554,64 @@
     function renderTerrainColoredFlightLines(wps, minAlt, maxAlt) {
       flightLinesLayer.clearLayers();
       const span = Math.max(1, maxAlt - minAlt);
+      const placedLabelPixels = [];
+      const MIN_LABEL_PX = 52;
+
       for (let i = 0; i < wps.length - 1; i++) {
         const p1 = wps[i], p2 = wps[i + 1];
-        const t = ((p1.alt || AppState.altitude) - minAlt) / span;
+        const a1 = (p1.alt !== undefined && !isNaN(p1.alt)) ? p1.alt : AppState.altitude;
+        const a2 = (p2.alt !== undefined && !isNaN(p2.alt)) ? p2.alt : AppState.altitude;
+        const midAlt = (a1 + a2) * 0.5;
+        const t = (midAlt - minAlt) / span;
         let altColor = '#22c55e';
         if (t > 0.35 && t <= 0.7) altColor = '#eab308';
         else if (t > 0.7) altColor = '#ef4444';
+
         L.polyline([[p1.lat, p1.lng], [p2.lat, p2.lng]], {
           color: altColor, weight: 3.5, opacity: 0.95
         }).addTo(flightLinesLayer);
+
+        // Etiqueta de altitud sobre la línea (punto medio), mismo color que la línea y sin encimarse
+        const midLat = (p1.lat + p2.lat) * 0.5;
+        const midLng = (p1.lng + p2.lng) * 0.5;
+        let canPlace = true;
+        if (typeof map !== 'undefined' && map && typeof map.latLngToContainerPoint === 'function') {
+          const ptPx = map.latLngToContainerPoint([midLat, midLng]);
+          for (let k = 0; k < placedLabelPixels.length; k++) {
+            const dx = ptPx.x - placedLabelPixels[k].x;
+            const dy = ptPx.y - placedLabelPixels[k].y;
+            if ((dx * dx + dy * dy) < (MIN_LABEL_PX * MIN_LABEL_PX)) {
+              canPlace = false;
+              break;
+            }
+          }
+          if (canPlace) placedLabelPixels.push(ptPx);
+        } else {
+          canPlace = (i % Math.max(1, Math.ceil(wps.length / 12)) === 0);
+        }
+
+        if (canPlace) {
+          L.marker([midLat, midLng], {
+            interactive: false,
+            icon: L.divIcon({
+              className: '',
+              iconSize: [38, 16],
+              iconAnchor: [19, 8],
+              html: `<div style="background:rgba(15,23,42,0.88);color:${altColor};border:1.2px solid ${altColor};border-radius:4px;padding:0 4px;font-size:9.5px;font-weight:800;line-height:14px;text-align:center;white-space:nowrap;">${Math.round(midAlt)}m</div>`
+            })
+          }).addTo(flightLinesLayer);
+        }
       }
-      const labelStep = Math.max(1, Math.ceil(wps.length / 18));
-      wps.forEach((w, idx) => {
+
+      wps.forEach(w => {
         const altVal = (w.alt !== undefined && !isNaN(w.alt)) ? w.alt : AppState.altitude;
         const t = (altVal - minAlt) / span;
         let altColor = '#22c55e';
         if (t > 0.35 && t <= 0.7) altColor = '#eab308';
         else if (t > 0.7) altColor = '#ef4444';
-        const cm = L.circleMarker([w.lat, w.lng], {
-          radius: 4.5, fillColor: altColor, color: '#ffffff', weight: 1.5, fillOpacity: 1
+        L.circleMarker([w.lat, w.lng], {
+          radius: 3.5, fillColor: altColor, color: '#ffffff', weight: 1.2, fillOpacity: 1
         }).addTo(flightLinesLayer);
-        if (idx === 0 || idx === wps.length - 1 || idx % labelStep === 0) {
-          cm.bindTooltip(`${Math.round(altVal)}m`, {
-            permanent: true,
-            direction: 'top',
-            offset: [0, -4],
-            className: 'ground-alt-badge'
-          });
-        }
       });
       renderStartEndMarkers(wps);
     }
