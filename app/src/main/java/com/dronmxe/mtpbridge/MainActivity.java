@@ -1581,23 +1581,80 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
             });
         }
 
-        @JavascriptInterface
-        public String fetchElevationsNative(String latsCsv, String lngsCsv) {
+        private String httpGetSimple(String urlStr) {
             try {
-                String urlStr = "https://api.open-meteo.com/v1/elevation?latitude=" + latsCsv + "&longitude=" + lngsCsv;
                 java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(urlStr).openConnection();
-                conn.setConnectTimeout(7000);
-                conn.setReadTimeout(9000);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(12000);
                 conn.setRequestMethod("GET");
                 conn.setRequestProperty("User-Agent", "dronmxE/2.1");
-                int code = conn.getResponseCode();
-                if (code == 200) {
+                if (conn.getResponseCode() == 200) {
                     try (InputStream is = conn.getInputStream();
                          java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
                         byte[] buf = new byte[4096];
                         int r;
                         while ((r = is.read(buf)) != -1) baos.write(buf, 0, r);
                         return new String(baos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "httpGetSimple error (" + urlStr + "): " + e.getMessage());
+            }
+            return null;
+        }
+
+        @JavascriptInterface
+        public String fetchElevationsNative(String latsCsv, String lngsCsv) {
+            try {
+                String[] lats = latsCsv.split(",");
+                String[] lngs = lngsCsv.split(",");
+                if (lats.length == 0 || lats.length != lngs.length) return "";
+
+                StringBuilder locPipe = new StringBuilder();
+                for (int i = 0; i < lats.length; i++) {
+                    if (i > 0) locPipe.append("|");
+                    locPipe.append(lats[i].trim()).append(",").append(lngs[i].trim());
+                }
+
+                // 1. Primario: OpenTopoData SRTM 30m (hasta 100 pts por petición, sin 429 en 1 consulta)
+                String topoRaw = httpGetSimple("https://api.opentopodata.org/v1/srtm30m?locations=" + locPipe);
+                if (topoRaw != null && topoRaw.contains("\"results\"")) {
+                    JSONObject obj = new JSONObject(topoRaw);
+                    JSONArray results = obj.optJSONArray("results");
+                    if (results != null && results.length() == lats.length) {
+                        JSONArray elevs = new JSONArray();
+                        for (int i = 0; i < results.length(); i++) {
+                            double ev = results.getJSONObject(i).optDouble("elevation", 0.0);
+                            if (Double.isNaN(ev)) ev = 0.0;
+                            elevs.put(ev);
+                        }
+                        JSONObject out = new JSONObject();
+                        out.put("elevation", elevs);
+                        out.put("provider", "opentopodata-srtm30m");
+                        return out.toString();
+                    }
+                }
+
+                // 2. Respaldo 1: Open-Meteo Elevation
+                String meteoRaw = httpGetSimple("https://api.open-meteo.com/v1/elevation?latitude=" + latsCsv + "&longitude=" + lngsCsv);
+                if (meteoRaw != null && meteoRaw.contains("\"elevation\"")) {
+                    return meteoRaw;
+                }
+
+                // 3. Respaldo 2: Open-Elevation
+                String oeRaw = httpGetSimple("https://api.open-elevation.com/api/v1/lookup?locations=" + locPipe);
+                if (oeRaw != null && oeRaw.contains("\"results\"")) {
+                    JSONObject obj = new JSONObject(oeRaw);
+                    JSONArray results = obj.optJSONArray("results");
+                    if (results != null && results.length() == lats.length) {
+                        JSONArray elevs = new JSONArray();
+                        for (int i = 0; i < results.length(); i++) {
+                            elevs.put(results.getJSONObject(i).optDouble("elevation", 0.0));
+                        }
+                        JSONObject out = new JSONObject();
+                        out.put("elevation", elevs);
+                        out.put("provider", "open-elevation");
+                        return out.toString();
                     }
                 }
             } catch (Exception e) {

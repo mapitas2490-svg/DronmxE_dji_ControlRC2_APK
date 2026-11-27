@@ -3278,7 +3278,7 @@
 
           <label style="display: flex; align-items: center; gap: 6px; font-size: 0.76rem; font-weight: 600; cursor: pointer;">
             <input type="checkbox" id="offline-include-dem" checked />
-            ⛰️ Descargar DEM de altitud (malla 12×12 para Ground offline)
+            ⛰️ Descargar DEM SRTM 30m (malla 10×10 para Ground offline)
           </label>
 
           <div id="offline-progress-wrap" style="display:none; flex-direction:column; gap:4px; background:#f8fafc; padding:8px; border-radius:6px; border:1px solid #cbd5e1;">
@@ -5471,12 +5471,12 @@
         if (txt) txt.textContent = `Descargando mapa: ${loadedTiles}/${tiles.length} teselas...`;
       }
 
-      // 2. Descargar malla DEM 12x12 (144 puntos) para modo Ground 100% offline
+      // 2. Descargar malla DEM 10x10 (100 puntos en 1 sola consulta SRTM 30m) para modo Ground 100% offline
       let demObj = null;
       if (includeDem) {
-        if (txt) txt.textContent = 'Descargando modelo de elevación DEM (12×12)...';
+        if (txt) txt.textContent = 'Descargando modelo de elevación DEM SRTM 30m (10×10)...';
         try {
-          const rows = 12, cols = 12;
+          const rows = 10, cols = 10;
           const gridPts = [];
           for (let r = 0; r < rows; r++) {
             const lat = b[0] + (b[2] - b[0]) * (r / (rows - 1));
@@ -5486,24 +5486,27 @@
             }
           }
           const elevs = [];
-          for (let i = 0; i < gridPts.length; i += 72) {
-            const chunk = gridPts.slice(i, i + 72);
-            const lats = chunk.map(p => p.lat.toFixed(6)).join(',');
-            const lngs = chunk.map(p => p.lng.toFixed(6)).join(',');
-            let data = null;
-            if (window.AndroidBridge && window.AndroidBridge.fetchElevationsNative) {
-              const rawNative = window.AndroidBridge.fetchElevationsNative(lats, lngs);
-              if (rawNative && rawNative.length > 5) {
-                try { data = JSON.parse(rawNative); } catch (ignored) {}
+          const lats = gridPts.map(p => p.lat.toFixed(5)).join(',');
+          const lngs = gridPts.map(p => p.lng.toFixed(5)).join(',');
+          let data = null;
+          if (window.AndroidBridge && window.AndroidBridge.fetchElevationsNative) {
+            const rawNative = window.AndroidBridge.fetchElevationsNative(lats, lngs);
+            if (rawNative && rawNative.length > 5) {
+              try { data = JSON.parse(rawNative); } catch (ignored) {}
+            }
+          }
+          if (!data) {
+            const locPipe = gridPts.map(p => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`).join('|');
+            const resp = await fetch(`https://api.opentopodata.org/v1/srtm30m?locations=${locPipe}`);
+            if (resp.ok) {
+              const j = await resp.json();
+              if (j && Array.isArray(j.results)) {
+                data = { elevation: j.results.map(x => Number(x.elevation || 0)) };
               }
             }
-            if (!data) {
-              const resp = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`);
-              if (resp.ok) data = await resp.json();
-            }
-            if (data && Array.isArray(data.elevation) && data.elevation.length === chunk.length) {
-              data.elevation.forEach(e => elevs.push(Math.round(Number(e))));
-            }
+          }
+          if (data && Array.isArray(data.elevation) && data.elevation.length === gridPts.length) {
+            data.elevation.forEach(e => elevs.push(Math.round(Number(e))));
           }
           if (elevs.length === rows * cols) {
             demObj = {
