@@ -2803,6 +2803,41 @@
       font-size: 11px;
       padding: 9px 8px;
     }
+    @keyframes edgarMarqueeScroll {
+      0% { transform: translateX(0%); }
+      100% { transform: translateX(-50%); }
+    }
+    .edgar-marquee-btn {
+      display: inline-flex;
+      align-items: center;
+      overflow: hidden;
+      max-width: 175px;
+      height: 24px;
+      padding: 0 6px;
+      border-radius: 9999px;
+      cursor: pointer;
+      text-decoration: none;
+      border: 1px solid rgba(30, 136, 229, 0.35);
+      background: linear-gradient(90deg, rgba(30,136,229,0.14), rgba(16,185,129,0.16));
+      color: #0f172a;
+      font-size: 0.72rem;
+      font-weight: 800;
+      white-space: nowrap;
+      position: relative;
+    }
+    .edgar-marquee-btn.dark {
+      border: 1px solid rgba(0, 229, 255, 0.45);
+      background: linear-gradient(90deg, rgba(0,229,255,0.14), rgba(16,185,129,0.18));
+      color: #00e5ff;
+      max-width: 200px;
+      margin-left: 6px;
+    }
+    .edgar-marquee-track {
+      display: inline-flex;
+      gap: 24px;
+      white-space: nowrap;
+      animation: edgarMarqueeScroll 11s linear infinite;
+    }
     .ground-alt-badge {
       background: rgba(15, 23, 42, 0.85) !important;
       color: #fde047 !important;
@@ -2842,9 +2877,12 @@
         <div class="app-header">
           <div class="app-title-row">
             <span class="app-title">dronmxE</span>
-            <a href="javascript:void(0)" class="app-author-link" title="Contacto y Apoyo a Edgar 🇲🇽"
+            <a href="javascript:void(0)" class="edgar-marquee-btn" title="Contacto y Apoyo a Edgar 🇲🇽"
               onclick="openContactEdgarModal()">
-              Edgar 🇲🇽 🍻
+              <span class="edgar-marquee-track">
+                <span>🇲🇽 Edgar · ¿Me invitas una bebida? 🍻</span>
+                <span>🇲🇽 Edgar · ¿Me invitas una bebida? 🍻</span>
+              </span>
             </a>
           </div>
         </div>
@@ -3343,9 +3381,12 @@
           <div style="display:flex; align-items:center; gap:4px;">
             <span class="brand-name">dronmxE <small
                 style="font-size:10px; background:linear-gradient(135deg,#00e5ff,#00b0ff); color:#000; padding:1px 6px; border-radius:10px; font-weight:800; margin-left:4px; vertical-align:middle;">v2.0</small></span>
-            <button class="author-support-badge-btn" onclick="openContactEdgarModal()"
+            <button class="edgar-marquee-btn dark" onclick="openContactEdgarModal()"
               title="Contacto / Invitar una cervecita 🍻 a Edgar">
-              Edgar 🇲🇽 🍻
+              <span class="edgar-marquee-track">
+                <span>🇲🇽 Edgar · ¿Me invitas una bebida? 🍻 · dronmxE</span>
+                <span>🇲🇽 Edgar · ¿Me invitas una bebida? 🍻 · dronmxE</span>
+              </span>
             </button>
           </div>
           <div class="status-row">
@@ -4791,9 +4832,12 @@
         }
       }
 
+      // Usar siempre AppState.waylines (puede haberse actualizado síncronamente con DEM offline en modo Ground)
+      const activeWps = (AppState.waylines && AppState.waylines.length > 0) ? AppState.waylines : gridWaypoints;
+
       let totalDist = 0;
-      for (let i = 0; i < gridWaypoints.length - 1; i++) {
-        totalDist += map.distance([gridWaypoints[i].lat, gridWaypoints[i].lng], [gridWaypoints[i + 1].lat, gridWaypoints[i + 1].lng]);
+      for (let i = 0; i < activeWps.length - 1; i++) {
+        totalDist += map.distance([activeWps[i].lat, activeWps[i].lng], [activeWps[i + 1].lat, activeWps[i + 1].lng]);
       }
       const timeSeconds = Math.round(totalDist / AppState.speed);
       const mins = Math.floor(timeSeconds / 60);
@@ -4805,17 +4849,17 @@
       const areaHa = (areaM2 / 10000).toFixed(2);
       const areaStr = (AppState.mode === 'Lineal' || AppState.mode === 'Corridor') ? 'Lineal' : `${areaHa} ha`;
 
-      updateStatDisplay(timeStr, distStr, areaStr, gridWaypoints.length, gsdStr);
+      updateStatDisplay(timeStr, distStr, areaStr, activeWps.length, gsdStr);
 
       // Alerta sin recortar si se superan 130 waypoints (riesgo de saturación en DJI RC 2)
       const wpEl = document.getElementById('stat-waypoints');
-      if (gridWaypoints.length > WARN_RC2_WAYPOINTS) {
+      if (activeWps.length > WARN_RC2_WAYPOINTS) {
         if (wpEl) {
           wpEl.style.color = '#ef4444';
-          wpEl.textContent = `⚠️ ${gridWaypoints.length}`;
+          wpEl.textContent = `⚠️ ${activeWps.length}`;
         }
         if (lastWpWarnCount <= WARN_RC2_WAYPOINTS) {
-          const warnMsg = `⚠️ Alerta RC 2: La misión tiene ${gridWaypoints.length} waypoints (supera 130 WP y puede saturar el DJI RC 2).`;
+          const warnMsg = `⚠️ Alerta RC 2: La misión tiene ${activeWps.length} waypoints (supera 130 WP y puede saturar el DJI RC 2).`;
           if (window.AndroidBridge && window.AndroidBridge.showToast) {
             window.AndroidBridge.showToast(warnMsg);
           } else {
@@ -4825,9 +4869,9 @@
       } else {
         if (wpEl) wpEl.style.color = '';
       }
-      lastWpWarnCount = gridWaypoints.length;
+      lastWpWarnCount = activeWps.length;
       preOptimizeWaylinesBackup = null;
-      updateWaypointOptimizeBanner(gridWaypoints.length);
+      updateWaypointOptimizeBanner(activeWps.length);
     }
 
     function updateStatDisplay(time, dist, area, wps, gsd) {
@@ -5917,6 +5961,7 @@
         return;
       }
       if (confirm('¿Eliminar la misión "' + (m ? m.name : '') + '"?')) {
+        const deletedName = m ? m.name : '';
         AppState.savedMissions.splice(idx, 1);
         if (AppState.currentMissionIdx === idx) {
           AppState.currentMissionIdx = null;
@@ -5924,6 +5969,11 @@
         localStorage.setItem('saved_missions', JSON.stringify(AppState.savedMissions));
         renderMissionsList();
         updateLockStatusBadge();
+        // Borrar también el archivo .kmz en disco para que desaparezca de Misiones Locales
+        if (deletedName && window.AndroidBridge && window.AndroidBridge.deleteLocalMission) {
+          window.AndroidBridge.deleteLocalMission(deletedName.endsWith('.kmz') ? deletedName : (deletedName + '.kmz'));
+        }
+        if (typeof refreshLocalMissions === 'function') refreshLocalMissions();
       }
     }
 
@@ -7072,10 +7122,24 @@
 
     function deleteLocalMissionItem(fileName, e) {
       if (e) e.stopPropagation();
-      if (!confirm('¿Eliminar la misión local "' + fileName + '" del teléfono?')) return;
+      if (!confirm('¿Eliminar la misión local "' + fileName + '" del dispositivo?')) return;
       if (window.AndroidBridge && window.AndroidBridge.deleteLocalMission) {
         window.AndroidBridge.deleteLocalMission(fileName);
       }
+      // Quitar también del Planificador (savedMissions) para que no reaparezca al recargar Misiones Locales
+      if (typeof AppState !== 'undefined' && Array.isArray(AppState.savedMissions)) {
+        const cleanDel = String(fileName || '').replace(/\.(kmz|kml)$/i, '').trim().toLowerCase();
+        const prevLen = AppState.savedMissions.length;
+        AppState.savedMissions = AppState.savedMissions.filter(m =>
+          !m || !m.name || m.name.replace(/\.(kmz|kml)$/i, '').trim().toLowerCase() !== cleanDel
+        );
+        if (AppState.savedMissions.length !== prevLen) {
+          AppState.currentMissionIdx = null;
+          localStorage.setItem('saved_missions', JSON.stringify(AppState.savedMissions));
+          if (typeof renderMissionsList === 'function') renderMissionsList();
+        }
+      }
+      if (typeof refreshLocalMissions === 'function') refreshLocalMissions();
     }
 
     function deleteDeviceSlotItem(guid, displayName, e) {

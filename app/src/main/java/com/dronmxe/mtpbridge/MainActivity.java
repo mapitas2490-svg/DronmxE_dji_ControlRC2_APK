@@ -1259,6 +1259,8 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
         public boolean deleteLocalMission(String localFileName) {
             boolean deletedAny = false;
             List<File> toRemove = new ArrayList<>();
+            String baseNoExt = localFileName != null ? localFileName.replaceAll("(?i)\\.(kmz|kml)$", "").trim() : "";
+            String withKmz = baseNoExt.isEmpty() ? "" : (baseNoExt + ".kmz");
 
             List<File> searchDirs = new ArrayList<>();
             searchDirs.add(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
@@ -1266,11 +1268,12 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
             searchDirs.add(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS));
             searchDirs.add(new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "dronmxE"));
             searchDirs.add(getExternalFilesDir(null));
+            searchDirs.add(getFilesDir());
             searchDirs.add(getCacheDir());
 
             for (File dir : searchDirs) {
                 if (dir != null && dir.exists() && dir.isDirectory()) {
-                    File[] files = dir.listFiles((d, name) -> name != null && name.equalsIgnoreCase(localFileName));
+                    File[] files = dir.listFiles((d, name) -> name != null && (name.equalsIgnoreCase(localFileName) || name.equalsIgnoreCase(withKmz)));
                     if (files != null) {
                         for (File f : files) {
                             if (f.exists()) {
