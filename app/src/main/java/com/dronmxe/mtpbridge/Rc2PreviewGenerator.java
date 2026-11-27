@@ -118,27 +118,35 @@ public class Rc2PreviewGenerator {
                 canvas.drawCircle(lastX, lastY, 10f, endPaint);
             }
 
-            // 3. Banda inferior con nombre de la misión, WP y fecha (como Alos-no/DJI-Mission-Installer)
-            Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            barPaint.setColor(Color.argb(215, 15, 23, 42));
-            canvas.drawRect(0, PREVIEW_HEIGHT - 86, PREVIEW_WIDTH, PREVIEW_HEIGHT, barPaint);
+            // 3. Banda superior con NOMBRE DEL KML grande y ultra legible para la lista de DJI Fly
+            Paint topBar = new Paint(Paint.ANTI_ALIAS_FLAG);
+            topBar.setColor(Color.argb(230, 15, 23, 42));
+            canvas.drawRect(0, 0, PREVIEW_WIDTH, 88, topBar);
 
-            Paint accentBar = new Paint(Paint.ANTI_ALIAS_FLAG);
-            accentBar.setColor(Color.rgb(16, 185, 129));
-            canvas.drawRect(0, PREVIEW_HEIGHT - 86, PREVIEW_WIDTH, PREVIEW_HEIGHT - 82, accentBar);
+            Paint topAccent = new Paint(Paint.ANTI_ALIAS_FLAG);
+            topAccent.setColor(Color.rgb(16, 185, 129));
+            canvas.drawRect(0, 84, PREVIEW_WIDTH, 88, topAccent);
 
             Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             titlePaint.setColor(Color.WHITE);
-            titlePaint.setTextSize(32f);
+            titlePaint.setTextSize(safeTitle.length() > 22 ? 36f : 46f);
             titlePaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
-            String clippedTitle = safeTitle.length() > 34 ? (safeTitle.substring(0, 31) + "...") : safeTitle;
-            canvas.drawText(clippedTitle, 24f, PREVIEW_HEIGHT - 44f, titlePaint);
+            titlePaint.setTextAlign(Paint.Align.CENTER);
+            String clippedTitle = safeTitle.length() > 30 ? (safeTitle.substring(0, 27) + "...") : safeTitle;
+            canvas.drawText(clippedTitle, PREVIEW_WIDTH / 2f, 58f, titlePaint);
+
+            // 4. Banda inferior con metadatos (WP y fecha)
+            Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            barPaint.setColor(Color.argb(220, 15, 23, 42));
+            canvas.drawRect(0, PREVIEW_HEIGHT - 54, PREVIEW_WIDTH, PREVIEW_HEIGHT, barPaint);
 
             Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            subPaint.setColor(Color.rgb(148, 163, 184));
-            subPaint.setTextSize(20f);
+            subPaint.setColor(Color.rgb(226, 232, 240));
+            subPaint.setTextSize(24f);
+            subPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            subPaint.setTextAlign(Paint.Align.CENTER);
             String dateStr = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(new Date());
-            canvas.drawText("dronmxE  •  " + wpCount + " WP  •  " + dateStr, 24f, PREVIEW_HEIGHT - 16f, subPaint);
+            canvas.drawText("dronmxE  •  " + wpCount + " WP  •  " + dateStr, PREVIEW_WIDTH / 2f, PREVIEW_HEIGHT - 18f, subPaint);
 
             File parent = outputFile.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();

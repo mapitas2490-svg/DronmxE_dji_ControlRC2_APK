@@ -233,16 +233,31 @@ public class Rc2SafStorage {
 
     private static boolean writeFileToSafDir(ContentResolver cr, Uri treeUri, String dirDocId, String fileName, String mimeType, File sourceFile) {
         try {
-            // Eliminar archivo existente con mismo nombre si existe
+            // 1. Si ya existe el archivo (o un .jpg en map_preview/<GUID>/), sobreescribir EN EL LUGAR ("wt")
+            //    Esto evita que Android 11 cree archivos con doble extensión (.jpg.jpg) o sufijos (1).
+            boolean isJpg = fileName.toLowerCase().endsWith(".jpg");
+            boolean overwroteAny = false;
             for (DocEntry e : listChildren(cr, treeUri, dirDocId)) {
-                if (!e.isDirectory() && e.name.equalsIgnoreCase(fileName)) {
+                if (!e.isDirectory() && (e.name.equalsIgnoreCase(fileName) || (isJpg && e.name.toLowerCase().endsWith(".jpg")))) {
                     Uri existingUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, e.docId);
-                    try { DocumentsContract.deleteDocument(cr, existingUri); } catch (Exception ignored) {}
+                    try (InputStream in = new FileInputStream(sourceFile);
+                         OutputStream out = cr.openOutputStream(existingUri, "wt")) {
+                        if (out != null) {
+                            byte[] buf = new byte[8192];
+                            int len;
+                            while ((len = in.read(buf)) > 0) out.write(buf, 0, len);
+                            out.flush();
+                            overwroteAny = true;
+                        }
+                    } catch (Exception ignored) {}
                 }
             }
+            if (overwroteAny) return true;
 
+            // 2. Si no existía previamente, crear nuevo archivo usando application/octet-stream para preservar la extensión exacta
             Uri parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, dirDocId);
-            Uri newDocUri = DocumentsContract.createDocument(cr, parentUri, mimeType, fileName);
+            String createMime = isJpg ? "application/octet-stream" : mimeType;
+            Uri newDocUri = DocumentsContract.createDocument(cr, parentUri, createMime, fileName);
             if (newDocUri == null) return false;
 
             try (InputStream in = new FileInputStream(sourceFile);

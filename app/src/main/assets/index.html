@@ -4122,7 +4122,103 @@
     }
 
     const WARN_RC2_WAYPOINTS = 130;
+    const TERRAIN_FOLLOW_STEP_METERS = 40;
     let lastWpWarnCount = 0;
+    let terrainFetchToken = 0;
+
+    function subdivideWaylinesForTerrain(wps, stepMeters = TERRAIN_FOLLOW_STEP_METERS) {
+      if (!wps || wps.length < 2) return wps || [];
+      const out = [];
+      for (let i = 0; i < wps.length - 1; i++) {
+        const p1 = wps[i];
+        const p2 = wps[i + 1];
+        const dist = calculateDistance(p1, p2);
+        const segs = Math.max(1, Math.ceil(dist / stepMeters));
+        for (let s = 0; s < segs; s++) {
+          const frac = s / segs;
+          out.push({
+            lat: p1.lat + (p2.lat - p1.lat) * frac,
+            lng: p1.lng + (p2.lng - p1.lng) * frac,
+            alt: p1.alt !== undefined ? p1.alt : (AppState.altitude || 80.0),
+            heading: p1.heading
+          });
+        }
+      }
+      const last = wps[wps.length - 1];
+      out.push({
+        lat: last.lat,
+        lng: last.lng,
+        alt: last.alt !== undefined ? last.alt : (AppState.altitude || 80.0),
+        heading: last.heading
+      });
+      return out;
+    }
+
+    async function fetchAndApplyRealTerrainElevations(wps, targetAgl, token) {
+      if (!wps || wps.length < 2) return;
+      try {
+        // Consultar elevación real SRTM/DEM por lotes de hasta 90 puntos (Open-Meteo Elevation API, gratuita y sin clave)
+        const allElevs = [];
+        const batchSize = 90;
+        for (let i = 0; i < wps.length; i += batchSize) {
+          const chunk = wps.slice(i, i + batchSize);
+          const lats = chunk.map(p => p.lat.toFixed(6)).join(',');
+          const lngs = chunk.map(p => p.lng.toFixed(6)).join(',');
+          const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`;
+          const resp = await fetch(url);
+          if (!resp.ok) throw new Error('HTTP ' + resp.status);
+          const data = await resp.json();
+          if (data && Array.isArray(data.elevation) && data.elevation.length === chunk.length) {
+            data.elevation.forEach(e => allElevs.push(Number(e)));
+          } else {
+            throw new Error('Respuesta DEM inválida');
+          }
+        }
+        if (token !== terrainFetchToken || AppState.altitudeMode !== 'ground') return;
+
+        const baseElev = allElevs[0];
+        let minAlt = Infinity, maxAlt = -Infinity;
+        for (let i = 0; i < wps.length; i++) {
+          const delta = allElevs[i] - baseElev;
+          const relAlt = Math.max(15, Number((targetAgl + delta).toFixed(1)));
+          wps[i].groundElev = allElevs[i];
+          wps[i].alt = relAlt;
+          if (relAlt < minAlt) minAlt = relAlt;
+          if (relAlt > maxAlt) maxAlt = relAlt;
+        }
+        AppState.waylines = wps;
+        renderTerrainColoredFlightLines(wps, minAlt, maxAlt);
+        if (window.AndroidBridge && window.AndroidBridge.showToast) {
+          window.AndroidBridge.showToast(`⛰️ Terreno Ground aplicado (${wps.length} WP · Alt ${minAlt.toFixed(0)}m–${maxAlt.toFixed(0)}m)`);
+        }
+      } catch (err) {
+        console.warn('Terrain elevation API offline/unavailable:', err);
+      }
+    }
+
+    function renderTerrainColoredFlightLines(wps, minAlt, maxAlt) {
+      flightLinesLayer.clearLayers();
+      const span = Math.max(1, maxAlt - minAlt);
+      for (let i = 0; i < wps.length - 1; i++) {
+        const p1 = wps[i], p2 = wps[i + 1];
+        const t = ((p1.alt || AppState.altitude) - minAlt) / span;
+        let altColor = '#22c55e';
+        if (t > 0.35 && t <= 0.7) altColor = '#eab308';
+        else if (t > 0.7) altColor = '#ef4444';
+        L.polyline([[p1.lat, p1.lng], [p2.lat, p2.lng]], {
+          color: altColor, weight: 3.5, opacity: 0.95
+        }).addTo(flightLinesLayer);
+      }
+      wps.forEach(w => {
+        const t = ((w.alt || AppState.altitude) - minAlt) / span;
+        let altColor = '#22c55e';
+        if (t > 0.35 && t <= 0.7) altColor = '#eab308';
+        else if (t > 0.7) altColor = '#ef4444';
+        L.circleMarker([w.lat, w.lng], {
+          radius: 4, fillColor: altColor, color: '#ffffff', weight: 1.5, fillOpacity: 1
+        }).addTo(flightLinesLayer);
+      });
+    }
 
     function generateLinealFlightWaylines(points, speed, altitude, overlapFront) {
       // Solo vértices reales de la línea (sin puntos intermedios innecesarios y sin recortar vértices)
@@ -4208,6 +4304,14 @@
         // Modo Área
         gridWaypoints = generateTransectWaylines(AppState.points, lineSpacing, photoSpacing, AppState.gridAngle || 0);
       }
+      // En modo Ground (Seguimiento de Terreno), agregar waypoints intermedios cada ~40m para seguir el relieve
+      const isGroundMode = (AppState.altitudeMode === 'ground');
+      const baseAlt = AppState.altitude || 80.0;
+      if (isGroundMode && gridWaypoints.length >= 2) {
+        gridWaypoints = subdivideWaylinesForTerrain(gridWaypoints, TERRAIN_FOLLOW_STEP_METERS);
+      } else {
+        gridWaypoints = gridWaypoints.map(w => ({ ...w, alt: baseAlt }));
+      }
       AppState.waylines = gridWaypoints;
 
       // Auto-sincronización de parámetros en la misión activa
@@ -4226,47 +4330,12 @@
       }
 
       // Altimetry and Ground mode rendering
-      const isGroundMode = (AppState.altitudeMode === 'ground');
-      const baseAlt = AppState.altitude || 80.0;
-
       if (gridWaypoints.length > 1) {
         if (isGroundMode) {
-          // Curvas y líneas con gradiente de altimetría (Verde -> Amarillo -> Rojo)
-          for (let i = 0; i < gridWaypoints.length - 1; i++) {
-            const p1 = gridWaypoints[i];
-            const p2 = gridWaypoints[i + 1];
-            const t = i / (gridWaypoints.length - 1);
-            // Simulación topográfica continua: variación de relieve respecto al centro
-            const altSim = baseAlt + Math.sin(t * Math.PI * 2) * 15;
-            let altColor = '#22c55e'; // Verde (baja)
-            if (t > 0.35 && t <= 0.7) altColor = '#eab308'; // Amarillo (media)
-            else if (t > 0.7) altColor = '#ef4444'; // Rojo (elevada)
-
-            L.polyline([[p1.lat, p1.lng], [p2.lat, p2.lng]], {
-              color: altColor,
-              weight: 3.5,
-              opacity: 0.95
-            }).addTo(flightLinesLayer);
-          }
-
-          gridWaypoints.forEach((w, idx) => {
-            const t = idx / (gridWaypoints.length - 1);
-            const altSim = Math.round(baseAlt + Math.sin(t * Math.PI * 2) * 15);
-            let altColor = '#22c55e';
-            if (t > 0.35 && t <= 0.7) altColor = '#eab308';
-            else if (t > 0.7) altColor = '#ef4444';
-
-            const marker = L.circleMarker([w.lat, w.lng], {
-              radius: 4,
-              fillColor: altColor,
-              color: '#ffffff',
-              weight: 1.5,
-              fillOpacity: 1
-            }).addTo(flightLinesLayer);
-
-            // AGL text tooltips removed for clean satellite view
-
-          });
+          // Dibujo inicial + consulta asíncrona de elevación real SRTM/DEM para cada waypoint
+          renderTerrainColoredFlightLines(gridWaypoints, baseAlt - 10, baseAlt + 10);
+          terrainFetchToken++;
+          fetchAndApplyRealTerrainElevations(gridWaypoints, baseAlt, terrainFetchToken);
         } else {
           // Modo Takeoff estándar: oro de aviación limpio y nítido
           const latlngs = gridWaypoints.map(w => L.latLng(w.lat, w.lng));
@@ -5272,23 +5341,30 @@
       const effCam = getEffectiveCameraSpecs();
       const footprintH = ((AppState.altitude || 80) * effCam.sensorH) / effCam.focal;
       const photoDistMeters = Math.max(3, Number((footprintH * (1 - ((AppState.frontOverlap || 80) / 100))).toFixed(1)));
+      const photoIntervalSec = Math.max(2.0, Number((photoDistMeters / (AppState.speed || 8)).toFixed(1)));
       const lastWpIdx = Math.max(0, safeWaylines.length - 1);
 
       let placemarks = '';
       safeWaylines.forEach((wp, idx) => {
-        const distancePhotoGroup = (idx === 0 && lastWpIdx > 0) ? `
+        const wpAlt = (wp.alt !== undefined && !isNaN(wp.alt)) ? Number(wp.alt).toFixed(1) : Number(AppState.altitude || 80).toFixed(1);
+        // Al iniciar el primer waypoint (index 0), activar disparo continuo por tiempo (multipleTiming, mín 2.0 s) hasta el último waypoint
+        const timingPhotoGroup = (idx === 0 && lastWpIdx > 0) ? `
         <wpml:actionGroup>
           <wpml:actionGroupId>900</wpml:actionGroupId>
           <wpml:actionGroupStartIndex>0</wpml:actionGroupStartIndex>
           <wpml:actionGroupEndIndex>${lastWpIdx}</wpml:actionGroupEndIndex>
           <wpml:actionGroupMode>sequence</wpml:actionGroupMode>
           <wpml:actionTrigger>
-            <wpml:actionTriggerType>multipleDistance</wpml:actionTriggerType>
-            <wpml:actionTriggerParam>${photoDistMeters}</wpml:actionTriggerParam>
+            <wpml:actionTriggerType>multipleTiming</wpml:actionTriggerType>
+            <wpml:actionTriggerParam>${photoIntervalSec.toFixed(1)}</wpml:actionTriggerParam>
           </wpml:actionTrigger>
           <wpml:action>
             <wpml:actionId>0</wpml:actionId>
             <wpml:actionActuatorFunc>takePhoto</wpml:actionActuatorFunc>
+            <wpml:actionActuatorFuncParam>
+              <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+              <wpml:useGlobalPayloadLensIndex>1</wpml:useGlobalPayloadLensIndex>
+            </wpml:actionActuatorFuncParam>
           </wpml:action>
         </wpml:actionGroup>` : '';
 
@@ -5298,7 +5374,7 @@
           <coordinates>${wp.lng.toFixed(7)},${wp.lat.toFixed(7)}</coordinates>
         </Point>
         <wpml:index>${idx}</wpml:index>
-        <wpml:executeHeight>${AppState.altitude}</wpml:executeHeight>
+        <wpml:executeHeight>${wpAlt}</wpml:executeHeight>
         <wpml:waypointSpeed>${AppState.speed}</wpml:waypointSpeed>
         <wpml:waypointHeadingParam>
           <wpml:waypointHeadingMode>followWayline</wpml:waypointHeadingMode>
@@ -5324,13 +5400,18 @@
               <wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>
               <wpml:gimbalYawRotateAngle>0</wpml:gimbalYawRotateAngle>
               <wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
+              <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
             </wpml:actionActuatorFuncParam>
           </wpml:action>
           <wpml:action>
             <wpml:actionId>1</wpml:actionId>
             <wpml:actionActuatorFunc>takePhoto</wpml:actionActuatorFunc>
+            <wpml:actionActuatorFuncParam>
+              <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+              <wpml:useGlobalPayloadLensIndex>1</wpml:useGlobalPayloadLensIndex>
+            </wpml:actionActuatorFuncParam>
           </wpml:action>
-        </wpml:actionGroup>${distancePhotoGroup}
+        </wpml:actionGroup>${timingPhotoGroup}
       </Placemark>`;
       });
 
@@ -5363,7 +5444,7 @@
 </kml>`;
 
       // Paquete Universal: doc.kml para Google Earth y wpmz/ para DJI Fly
-      let docCoords = AppState.waylines.map(w => `${w.lng.toFixed(7)},${w.lat.toFixed(7)},${AppState.altitude}`).join(' ');
+      let docCoords = safeWaylines.map(w => `${w.lng.toFixed(7)},${w.lat.toFixed(7)},${(w.alt !== undefined && !isNaN(w.alt)) ? Number(w.alt).toFixed(1) : AppState.altitude}`).join(' ');
       const docKml = `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Document>
