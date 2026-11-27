@@ -3195,24 +3195,61 @@
        MODAL 3: DESCARGA OFFLINE
        ========================================================= -->
     <div id="modal-offline-download" class="modal-overlay">
-      <div class="modal-card">
-        <h3 class="modal-title">Descarga de Mapa Offline</h3>
-        <div class="modal-subtext-blue">
-          Descarga las teselas satelitales del área visible para volar sin conexión a internet en campo.
+      <div class="modal-card" style="max-width: 440px; max-height: 88vh; overflow-y: auto;">
+        <h3 class="modal-title">☁️ Mapas y DEM Offline</h3>
+        <div class="modal-subtext-blue" style="font-size: 0.76rem;">
+          Descarga mapa satelital y elevación <strong>DEM</strong> del cuadro seleccionado para volar en modo <strong>Ground</strong> sin internet.
         </div>
-        <div style="font-size: 0.85rem; color: #334155; display: flex; flex-direction: column; gap: 8px;">
-          <label>Nivel de zoom objetivo:</label>
-          <select id="offline-zoom-select" class="select-input">
-            <option value="16">Zoom 16 (General ~ 15 MB)</option>
-            <option value="17" selected>Zoom 17 (Detalle Fotogramétrico ~ 45 MB)</option>
-            <option value="18">Zoom 18 (Alta Resolución ~ 120 MB)</option>
-          </select>
-          <p style="font-size: 0.78rem; color: var(--text-muted); margin-top: 4px;">Área visible seleccionada: ~ 5.7 ha
-          </p>
+
+        <div style="font-size: 0.78rem; color: #334155; display: flex; flex-direction: column; gap: 7px;">
+          <input type="text" id="offline-zone-name" class="modal-input" placeholder="Nombre de la zona (ej. Villahermosa_01)" style="font-size: 0.8rem; padding: 7px 10px;" />
+
+          <div style="display: flex; gap: 5px; flex-wrap: wrap;">
+            <button type="button" onclick="setOfflineBoxFromView()" style="flex:1; padding:6px 8px; background:#0ea5e9; color:#fff; border:none; border-radius:6px; font-size:0.72rem; font-weight:700; cursor:pointer;">📐 Cuadro vista actual</button>
+            <button type="button" onclick="setOfflineBoxFromMission()" style="flex:1; padding:6px 8px; background:#6366f1; color:#fff; border:none; border-radius:6px; font-size:0.72rem; font-weight:700; cursor:pointer;">🎯 Ajustar a misión</button>
+            <button type="button" onclick="previewOfflineBoxOnMap()" style="padding:6px 8px; background:#334155; color:#fff; border:none; border-radius:6px; font-size:0.72rem; font-weight:700; cursor:pointer;" title="Ver cuadro en el mapa">👁️ Ver cuadro</button>
+          </div>
+
+          <div id="offline-box-info" style="font-size: 0.72rem; color: #0369a1; background: #f0f9ff; padding: 6px 8px; border-radius: 6px; border: 1px solid #bae6fd;">
+            Área del cuadro: calculando...
+          </div>
+
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <label style="white-space: nowrap; font-weight: 600;">Zoom máx:</label>
+            <select id="offline-zoom-select" class="select-input" style="font-size: 0.76rem; padding: 5px 8px;" onchange="updateOfflineBoxInfo()">
+              <option value="16">Zoom 14–16 (Rápido / Área grande)</option>
+              <option value="17" selected>Zoom 15–17 (Recomendado fotogrametría)</option>
+              <option value="18">Zoom 16–18 (Alta resolución)</option>
+            </select>
+          </div>
+
+          <label style="display: flex; align-items: center; gap: 6px; font-size: 0.76rem; font-weight: 600; cursor: pointer;">
+            <input type="checkbox" id="offline-include-dem" checked />
+            ⛰️ Descargar DEM de altitud (malla 12×12 para Ground offline)
+          </label>
+
+          <div id="offline-progress-wrap" style="display:none; flex-direction:column; gap:4px; background:#f8fafc; padding:8px; border-radius:6px; border:1px solid #cbd5e1;">
+            <div style="width:100%; height:8px; background:#e2e8f0; border-radius:99px; overflow:hidden;">
+              <div id="offline-progress-bar" style="width:0%; height:100%; background:linear-gradient(90deg,#0ea5e9,#10b981); transition:width 0.15s;"></div>
+            </div>
+            <div id="offline-progress-text" style="font-size:0.70rem; color:#334155; font-weight:600;">Preparando descarga...</div>
+          </div>
         </div>
-        <div class="modal-actions">
-          <button class="modal-btn-close" onclick="closeModal('modal-offline-download')">Cerrar</button>
-          <button class="modal-btn-send" onclick="startOfflineDownload()">Descargar Área</button>
+
+        <div class="modal-actions" style="margin-top: 10px;">
+          <button class="modal-btn-close" onclick="closeOfflineModal()">Cerrar</button>
+          <button id="btn-start-offline-dl" class="modal-btn-send" onclick="startOfflineDownload()">⬇️ Descargar Mapa + DEM</button>
+        </div>
+
+        <!-- Zonas ya descargadas -->
+        <div style="margin-top: 12px; border-top: 1px solid #e2e8f0; padding-top: 10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <span style="font-size:0.78rem; font-weight:800; color:#0f172a;">📦 Zonas Descargadas (<span id="offline-zones-count">0</span>)</span>
+            <label style="font-size:0.70rem; color:#475569; display:flex; align-items:center; gap:4px; cursor:pointer;">
+              <input type="checkbox" id="chk-show-offline-boxes" checked onchange="renderOfflineZonesOnMap()" /> Mostrar cuadros en mapa
+            </label>
+          </div>
+          <div id="offline-zones-list" style="display:flex; flex-direction:column; gap:6px; max-height:150px; overflow-y:auto;"></div>
         </div>
       </div>
     </div>
@@ -4376,32 +4413,49 @@
         const samples = buildTerrainProfileSamples(baseWps, TERRAIN_SAMPLE_STEP_METERS);
         if (samples.length < 2) return;
 
-        // Consultar elevación real SRTM/DEM por lotes de hasta 90 puntos (vía puente nativo Android primero para evitar CORS)
-        const allElevs = [];
-        const batchSize = 90;
-        for (let i = 0; i < samples.length; i += batchSize) {
-          const chunk = samples.slice(i, i + batchSize);
-          const lats = chunk.map(p => p.lat.toFixed(6)).join(',');
-          const lngs = chunk.map(p => p.lng.toFixed(6)).join(',');
-          let data = null;
+        // 0. Verificar primero si ya existe un DEM Offline descargado que cubra los puntos
+        let usedOfflineDem = false;
+        const offlineElevs = [];
+        if (typeof sampleOfflineDemElevation === 'function') {
+          let allCovered = true;
+          for (let i = 0; i < samples.length; i++) {
+            const z = sampleOfflineDemElevation(samples[i].lat, samples[i].lng);
+            if (z === null || isNaN(z)) { allCovered = false; break; }
+            offlineElevs.push(z);
+          }
+          if (allCovered && offlineElevs.length === samples.length) {
+            usedOfflineDem = true;
+          }
+        }
 
-          if (window.AndroidBridge && window.AndroidBridge.fetchElevationsNative) {
-            const rawNative = window.AndroidBridge.fetchElevationsNative(lats, lngs);
-            if (rawNative && rawNative.length > 5) {
-              try { data = JSON.parse(rawNative); } catch (ignored) {}
+        // 1. Si no había DEM offline, consultar elevación real SRTM/DEM por lotes de hasta 90 puntos
+        const allElevs = usedOfflineDem ? offlineElevs : [];
+        if (!usedOfflineDem) {
+          const batchSize = 90;
+          for (let i = 0; i < samples.length; i += batchSize) {
+            const chunk = samples.slice(i, i + batchSize);
+            const lats = chunk.map(p => p.lat.toFixed(6)).join(',');
+            const lngs = chunk.map(p => p.lng.toFixed(6)).join(',');
+            let data = null;
+
+            if (window.AndroidBridge && window.AndroidBridge.fetchElevationsNative) {
+              const rawNative = window.AndroidBridge.fetchElevationsNative(lats, lngs);
+              if (rawNative && rawNative.length > 5) {
+                try { data = JSON.parse(rawNative); } catch (ignored) {}
+              }
             }
-          }
-          if (!data) {
-            const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`;
-            const resp = await fetch(url);
-            if (!resp.ok) throw new Error('HTTP ' + resp.status);
-            data = await resp.json();
-          }
+            if (!data) {
+              const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`;
+              const resp = await fetch(url);
+              if (!resp.ok) throw new Error('HTTP ' + resp.status);
+              data = await resp.json();
+            }
 
-          if (data && Array.isArray(data.elevation) && data.elevation.length === chunk.length) {
-            data.elevation.forEach(e => allElevs.push(Number(e)));
-          } else {
-            throw new Error('Respuesta DEM inválida');
+            if (data && Array.isArray(data.elevation) && data.elevation.length === chunk.length) {
+              data.elevation.forEach(e => allElevs.push(Number(e)));
+            } else {
+              throw new Error('Respuesta DEM inválida');
+            }
           }
         }
         if (token !== terrainFetchToken || AppState.altitudeMode !== 'ground') return;
@@ -5029,11 +5083,312 @@
       }
     }
 
-    function openOfflineDownloadModal() { openModal('modal-offline-download'); }
-    function startOfflineDownload() {
+    const OFFLINE_ZONES_KEY = 'dronmxe_offline_zones_v1';
+    let offlineSelectionBounds = null;
+    let offlinePreviewLayer = null;
+    let offlineSavedBoxesLayer = null;
+
+    function loadOfflineZones() {
+      try {
+        const raw = localStorage.getItem(OFFLINE_ZONES_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr : [];
+      } catch (e) { return []; }
+    }
+
+    function saveOfflineZones(zones) {
+      try {
+        localStorage.setItem(OFFLINE_ZONES_KEY, JSON.stringify(zones));
+      } catch (e) {
+        console.warn('Error saving offline zones:', e);
+      }
+    }
+
+    // Interpolación bilineal sobre las mallas DEM descargadas (para Ground 100% offline)
+    function sampleOfflineDemElevation(lat, lng) {
+      const zones = loadOfflineZones();
+      for (const z of zones) {
+        if (!z.dem || !z.bounds) continue;
+        const b = z.bounds; // [south, west, north, east]
+        if (lat >= b[0] && lat <= b[2] && lng >= b[1] && lng <= b[3]) {
+          const rows = z.dem.rows, cols = z.dem.cols, vals = z.dem.values;
+          if (!rows || !cols || !vals || vals.length !== rows * cols) continue;
+          const fy = ((lat - b[0]) / Math.max(1e-9, b[2] - b[0])) * (rows - 1);
+          const fx = ((lng - b[1]) / Math.max(1e-9, b[3] - b[1])) * (cols - 1);
+          const r0 = Math.max(0, Math.min(rows - 2, Math.floor(fy)));
+          const c0 = Math.max(0, Math.min(cols - 2, Math.floor(fx)));
+          const ty = fy - r0, tx = fx - c0;
+          const v00 = vals[r0 * cols + c0];
+          const v01 = vals[r0 * cols + (c0 + 1)];
+          const v10 = vals[(r0 + 1) * cols + c0];
+          const v11 = vals[(r0 + 1) * cols + (c0 + 1)];
+          return (v00 * (1 - tx) * (1 - ty)) + (v01 * tx * (1 - ty)) + (v10 * (1 - tx) * ty) + (v11 * tx * ty);
+        }
+      }
+      return null;
+    }
+
+    function latLngToTileXY(lat, lng, z) {
+      const n = Math.pow(2, z);
+      const x = Math.floor(((lng + 180) / 360) * n);
+      const latRad = lat * Math.PI / 180;
+      const y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+      return { x, y };
+    }
+
+    function collectTilesForBounds(b, maxZoom) {
+      const minZoom = Math.max(14, maxZoom - 2);
+      const tiles = [];
+      for (let z = minZoom; z <= maxZoom; z++) {
+        const tl = latLngToTileXY(b[2], b[1], z); // north, west
+        const br = latLngToTileXY(b[0], b[3], z); // south, east
+        for (let x = Math.min(tl.x, br.x); x <= Math.max(tl.x, br.x); x++) {
+          for (let y = Math.min(tl.y, br.y); y <= Math.max(tl.y, br.y); y++) {
+            tiles.push({ z, x, y });
+            if (tiles.length >= 220) return tiles;
+          }
+        }
+      }
+      return tiles;
+    }
+
+    function drawOfflinePreviewBox() {
+      if (typeof map === 'undefined' || !map) return;
+      if (offlinePreviewLayer) { map.removeLayer(offlinePreviewLayer); offlinePreviewLayer = null; }
+      if (!offlineSelectionBounds) return;
+      offlinePreviewLayer = L.rectangle(
+        [[offlineSelectionBounds[0], offlineSelectionBounds[1]], [offlineSelectionBounds[2], offlineSelectionBounds[3]]],
+        { color: '#0ea5e9', weight: 3, dashArray: '8, 6', fillColor: '#0ea5e9', fillOpacity: 0.14 }
+      ).addTo(map);
+    }
+
+    function renderOfflineZonesOnMap() {
+      if (typeof map === 'undefined' || !map) return;
+      if (offlineSavedBoxesLayer) { map.removeLayer(offlineSavedBoxesLayer); offlineSavedBoxesLayer = null; }
+      const chk = document.getElementById('chk-show-offline-boxes');
+      if (chk && !chk.checked) return;
+
+      const zones = loadOfflineZones();
+      if (zones.length === 0) return;
+      offlineSavedBoxesLayer = L.layerGroup().addTo(map);
+      zones.forEach(z => {
+        if (!z.bounds) return;
+        const rect = L.rectangle([[z.bounds[0], z.bounds[1]], [z.bounds[2], z.bounds[3]]], {
+          color: '#10b981', weight: 2, dashArray: '5, 5', fillColor: '#10b981', fillOpacity: 0.08, interactive: false
+        }).addTo(offlineSavedBoxesLayer);
+        if (z.name) {
+          rect.bindTooltip(`📦 ${z.name}`, { permanent: false, direction: 'center' });
+        }
+      });
+    }
+
+    function updateOfflineBoxInfo() {
+      const infoEl = document.getElementById('offline-box-info');
+      if (!infoEl || !offlineSelectionBounds) return;
+      const b = offlineSelectionBounds;
+      const hM = calculateDistance({ lat: b[0], lng: b[1] }, { lat: b[2], lng: b[1] });
+      const wM = calculateDistance({ lat: b[0], lng: b[1] }, { lat: b[0], lng: b[3] });
+      const areaHa = ((hM * wM) / 10000).toFixed(1);
+      const maxZ = parseInt(document.getElementById('offline-zoom-select').value, 10) || 17;
+      const tiles = collectTilesForBounds(b, maxZ);
+      infoEl.textContent = `📐 Cuadro: ${(wM/1000).toFixed(2)} × ${(hM/1000).toFixed(2)} km (~${areaHa} ha) · ~${tiles.length} teselas + DEM 12×12`;
+      drawOfflinePreviewBox();
+    }
+
+    function setOfflineBoxFromView() {
+      if (typeof map === 'undefined' || !map) return;
+      const b = map.getBounds();
+      const padLat = (b.getNorth() - b.getSouth()) * 0.12;
+      const padLng = (b.getEast() - b.getWest()) * 0.12;
+      offlineSelectionBounds = [b.getSouth() + padLat, b.getWest() + padLng, b.getNorth() - padLat, b.getEast() - padLng];
+      updateOfflineBoxInfo();
+    }
+
+    function setOfflineBoxFromMission() {
+      if (AppState.points && AppState.points.length >= 2) {
+        const b = L.latLngBounds(AppState.points).pad(0.25);
+        offlineSelectionBounds = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()];
+        map.fitBounds(b);
+        updateOfflineBoxInfo();
+      } else {
+        setOfflineBoxFromView();
+      }
+    }
+
+    function previewOfflineBoxOnMap() {
+      drawOfflinePreviewBox();
       closeModal('modal-offline-download');
       if (window.AndroidBridge && window.AndroidBridge.showToast) {
-        window.AndroidBridge.showToast("Descargando teselas satelitales en caché...");
+        window.AndroidBridge.showToast('📐 Cuadro azul = área a descargar. Vuelve a pulsar ☁️ para iniciar.');
+      }
+    }
+
+    function closeOfflineModal() {
+      closeModal('modal-offline-download');
+      if (offlinePreviewLayer && map) { map.removeLayer(offlinePreviewLayer); offlinePreviewLayer = null; }
+    }
+
+    function renderOfflineZonesList() {
+      const zones = loadOfflineZones();
+      const cnt = document.getElementById('offline-zones-count');
+      const list = document.getElementById('offline-zones-list');
+      if (cnt) cnt.textContent = String(zones.length);
+      if (!list) return;
+      if (zones.length === 0) {
+        list.innerHTML = '<div style="font-size:0.72rem; color:#64748b; text-align:center; padding:8px;">Sin zonas descargadas aún.</div>';
+        return;
+      }
+      list.innerHTML = '';
+      zones.forEach((z, idx) => {
+        const demTxt = z.dem ? `⛰️ DEM ${z.dem.minElev}–${z.dem.maxElev}m` : 'Sin DEM';
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:6px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:6px 8px;';
+        row.innerHTML = `
+          <div style="min-width:0; flex:1;">
+            <div style="font-size:0.76rem; font-weight:700; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">📦 ${z.name}</div>
+            <div style="font-size:0.68rem; color:#475569;">${z.tileCount || 0} teselas · ${demTxt} · ${z.date || ''}</div>
+          </div>
+          <button type="button" onclick="focusOfflineZone(${idx})" style="background:#0ea5e9; color:#fff; border:none; border-radius:5px; padding:4px 7px; font-size:0.70rem; font-weight:700; cursor:pointer;">🎯</button>
+          <button type="button" onclick="deleteOfflineZone(${idx})" style="background:#ef4444; color:#fff; border:none; border-radius:5px; padding:4px 7px; font-size:0.70rem; font-weight:700; cursor:pointer;">🗑️</button>
+        `;
+        list.appendChild(row);
+      });
+    }
+
+    function focusOfflineZone(idx) {
+      const zones = loadOfflineZones();
+      const z = zones[idx];
+      if (!z || !z.bounds || !map) return;
+      const chk = document.getElementById('chk-show-offline-boxes');
+      if (chk) chk.checked = true;
+      renderOfflineZonesOnMap();
+      map.fitBounds([[z.bounds[0], z.bounds[1]], [z.bounds[2], z.bounds[3]]]);
+      closeModal('modal-offline-download');
+    }
+
+    function deleteOfflineZone(idx) {
+      const zones = loadOfflineZones();
+      if (!zones[idx]) return;
+      zones.splice(idx, 1);
+      saveOfflineZones(zones);
+      renderOfflineZonesList();
+      renderOfflineZonesOnMap();
+    }
+
+    function openOfflineDownloadModal() {
+      const nameInp = document.getElementById('offline-zone-name');
+      if (nameInp && !nameInp.value.trim()) {
+        nameInp.value = AppState.currentMissionName || ('Zona_' + new Date().toISOString().slice(5, 10));
+      }
+      if (!offlineSelectionBounds) {
+        if (AppState.points && AppState.points.length >= 2) setOfflineBoxFromMission();
+        else setOfflineBoxFromView();
+      } else {
+        updateOfflineBoxInfo();
+      }
+      renderOfflineZonesList();
+      renderOfflineZonesOnMap();
+      openModal('modal-offline-download');
+    }
+
+    async function startOfflineDownload() {
+      if (!offlineSelectionBounds) setOfflineBoxFromView();
+      const b = offlineSelectionBounds;
+      const zoneName = (document.getElementById('offline-zone-name').value || '').trim() || ('Zona_' + new Date().toISOString().slice(5, 10));
+      const maxZoom = parseInt(document.getElementById('offline-zoom-select').value, 10) || 17;
+      const includeDem = document.getElementById('offline-include-dem') ? document.getElementById('offline-include-dem').checked : true;
+
+      const wrap = document.getElementById('offline-progress-wrap');
+      const bar = document.getElementById('offline-progress-bar');
+      const txt = document.getElementById('offline-progress-text');
+      const btn = document.getElementById('btn-start-offline-dl');
+      if (wrap) wrap.style.display = 'flex';
+      if (btn) btn.disabled = true;
+
+      // 1. Descargar teselas satelitales en caché del navegador/WebView
+      const tiles = collectTilesForBounds(b, maxZoom);
+      let loadedTiles = 0;
+      const batchConcurrency = 6;
+      for (let i = 0; i < tiles.length; i += batchConcurrency) {
+        const batch = tiles.slice(i, i + batchConcurrency);
+        await Promise.all(batch.map(t => new Promise(resolve => {
+          const url = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${t.z}/${t.y}/${t.x}`;
+          const img = new Image();
+          img.onload = () => { loadedTiles++; resolve(); };
+          img.onerror = () => resolve();
+          img.src = url;
+        })));
+        const pct = Math.round(((i + batch.length) / Math.max(1, tiles.length)) * (includeDem ? 75 : 100));
+        if (bar) bar.style.width = pct + '%';
+        if (txt) txt.textContent = `Descargando mapa: ${loadedTiles}/${tiles.length} teselas...`;
+      }
+
+      // 2. Descargar malla DEM 12x12 (144 puntos) para modo Ground 100% offline
+      let demObj = null;
+      if (includeDem) {
+        if (txt) txt.textContent = 'Descargando modelo de elevación DEM (12×12)...';
+        try {
+          const rows = 12, cols = 12;
+          const gridPts = [];
+          for (let r = 0; r < rows; r++) {
+            const lat = b[0] + (b[2] - b[0]) * (r / (rows - 1));
+            for (let c = 0; c < cols; c++) {
+              const lng = b[1] + (b[3] - b[1]) * (c / (cols - 1));
+              gridPts.push({ lat, lng });
+            }
+          }
+          const elevs = [];
+          for (let i = 0; i < gridPts.length; i += 72) {
+            const chunk = gridPts.slice(i, i + 72);
+            const lats = chunk.map(p => p.lat.toFixed(6)).join(',');
+            const lngs = chunk.map(p => p.lng.toFixed(6)).join(',');
+            let data = null;
+            if (window.AndroidBridge && window.AndroidBridge.fetchElevationsNative) {
+              const rawNative = window.AndroidBridge.fetchElevationsNative(lats, lngs);
+              if (rawNative && rawNative.length > 5) {
+                try { data = JSON.parse(rawNative); } catch (ignored) {}
+              }
+            }
+            if (!data) {
+              const resp = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`);
+              if (resp.ok) data = await resp.json();
+            }
+            if (data && Array.isArray(data.elevation) && data.elevation.length === chunk.length) {
+              data.elevation.forEach(e => elevs.push(Math.round(Number(e))));
+            }
+          }
+          if (elevs.length === rows * cols) {
+            demObj = {
+              rows, cols, values: elevs,
+              minElev: Math.min(...elevs),
+              maxElev: Math.max(...elevs)
+            };
+          }
+        } catch (err) {
+          console.warn('Error descargando DEM offline:', err);
+        }
+      }
+
+      if (bar) bar.style.width = '100%';
+      if (txt) txt.textContent = `✅ Listo: ${loadedTiles} teselas` + (demObj ? ` + DEM (${demObj.minElev}–${demObj.maxElev} m)` : '');
+
+      const zones = loadOfflineZones();
+      zones.unshift({
+        name: zoneName,
+        bounds: b.slice(),
+        maxZoom,
+        tileCount: loadedTiles,
+        dem: demObj,
+        date: new Date().toLocaleDateString()
+      });
+      saveOfflineZones(zones);
+      renderOfflineZonesList();
+      renderOfflineZonesOnMap();
+      if (offlinePreviewLayer && map) { map.removeLayer(offlinePreviewLayer); offlinePreviewLayer = null; }
+      if (btn) btn.disabled = false;
+
+      if (window.AndroidBridge && window.AndroidBridge.showToast) {
+        window.AndroidBridge.showToast(`✅ Zona '${zoneName}' descargada (${loadedTiles} teselas${demObj ? ' + DEM' : ''})`);
       }
     }
 
