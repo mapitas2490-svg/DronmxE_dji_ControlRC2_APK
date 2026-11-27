@@ -6100,7 +6100,7 @@
           + '<div class="mrow-name" title="' + esc(nameStr) + '">' + esc(nameStr) + '</div>';
 
         c.appendChild(row);
-        drawThumb(cid, slot.coords || null, false);
+        drawThumb(cid, slot.coords || null, false, nameStr);
       });
 
       updateSyncBtn();
@@ -6176,7 +6176,8 @@
           + '<div class="mrow-name" title="' + esc(m.name) + '">' + esc(m.name) + '</div>';
 
         c.appendChild(row);
-        drawThumb(cid, m.coords || null, true);
+        var localLabel = (m.displayName || m.name || '').replace(/\.(kmz|kml)$/i, '');
+        drawThumb(cid, m.coords || null, true, localLabel);
       });
       c.scrollTop = prevScroll;
 
@@ -6201,10 +6202,29 @@
       updateSyncBtn();
     }
 
-    function drawThumb(id, coords, isLocal) {
+    function drawThumb(id, coords, isLocal, titleText) {
       var canvas = document.getElementById(id);
       if (!canvas) return;
       var ctx = canvas.getContext('2d'), W = canvas.width = 160, H = canvas.height = 108;
+
+      function drawTitleBanner() {
+        if (!titleText) return;
+        var lbl = String(titleText).replace(/\.(kmz|kml)$/i, '').trim();
+        if (!lbl) return;
+        if (lbl.length > 20) lbl = lbl.substring(0, 18) + '…';
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = 'rgba(10, 18, 32, 0.84)';
+        ctx.fillRect(0, 0, W, 22);
+        ctx.fillStyle = isLocal ? '#10b981' : '#38bdf8';
+        ctx.fillRect(0, 20, W, 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(lbl, W / 2, 10.5, W - 8);
+        ctx.restore();
+      }
 
       // Background fallback
       if (isLocal) {
@@ -6249,8 +6269,8 @@
         if (pt[0] < minX) minX = pt[0]; if (pt[0] > maxX) maxX = pt[0];
         if (pt[1] < minY) minY = pt[1]; if (pt[1] > maxY) maxY = pt[1];
       });
-      var pad = 10, sx = (maxX - minX) || 0.0001, sy = (maxY - minY) || 0.0001;
-      function toXY(pt) { return [pad + ((pt[0] - minX) / sx) * (W - pad * 2), H - (pad + ((pt[1] - minY) / sy) * (H - pad * 2))]; }
+      var pad = 10, topPad = titleText ? 26 : 10, sx = (maxX - minX) || 0.0001, sy = (maxY - minY) || 0.0001;
+      function toXY(pt) { return [pad + ((pt[0] - minX) / sx) * (W - pad * 2), H - (pad + ((pt[1] - minY) / sy) * (H - pad - topPad))]; }
 
       function drawWaypointsOverlay() {
         ctx.shadowColor = isLocal ? 'rgba(34, 197, 94, 0.9)' : 'rgba(56, 189, 248, 0.9)';
@@ -6264,6 +6284,7 @@
         var rad = coords.length > 50 ? 1.2 : (coords.length > 20 ? 1.8 : 3.0);
         ctx.fillStyle = '#ffffff';
         coords.forEach(function (pt) { var p = toXY(pt); ctx.beginPath(); ctx.arc(p[0], p[1], rad, 0, Math.PI * 2); ctx.fill(); });
+        drawTitleBanner();
       }
 
       // ESRI ArcGIS Satellite World Imagery Map Export
