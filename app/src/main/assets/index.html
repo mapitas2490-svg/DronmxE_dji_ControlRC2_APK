@@ -6768,14 +6768,14 @@
         ctx.save();
         ctx.shadowBlur = 0;
         ctx.fillStyle = 'rgba(10, 18, 32, 0.94)';
-        ctx.fillRect(0, 0, W, 31);
+        ctx.fillRect(0, H - 31, W, 31);
         ctx.fillStyle = isLocal ? '#10b981' : '#38bdf8';
-        ctx.fillRect(0, 29, W, 2);
+        ctx.fillRect(0, H - 31, W, 2);
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 15.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(lbl, W / 2, 15, W - 6);
+        ctx.fillText(lbl, W / 2, H - 14.5, W - 6);
         ctx.restore();
       }
 
@@ -6814,8 +6814,8 @@
         if (pt[0] < minX) minX = pt[0]; if (pt[0] > maxX) maxX = pt[0];
         if (pt[1] < minY) minY = pt[1]; if (pt[1] > maxY) maxY = pt[1];
       });
-      var pad = 12, topPad = titleText ? 34 : 12, sx = (maxX - minX) || 0.0001, sy = (maxY - minY) || 0.0001;
-      function toXY(pt) { return [pad + ((pt[0] - minX) / sx) * (W - pad * 2), H - (pad + ((pt[1] - minY) / sy) * (H - pad - topPad))]; }
+      var pad = 12, botPad = titleText ? 36 : 12, sx = (maxX - minX) || 0.0001, sy = (maxY - minY) || 0.0001;
+      function toXY(pt) { return [pad + ((pt[0] - minX) / sx) * (W - pad * 2), H - (botPad + ((pt[1] - minY) / sy) * (H - pad - botPad))]; }
 
       ctx.shadowColor = isLocal ? 'rgba(255, 213, 79, 0.7)' : 'rgba(56, 189, 248, 0.7)';
       ctx.shadowBlur = 4;

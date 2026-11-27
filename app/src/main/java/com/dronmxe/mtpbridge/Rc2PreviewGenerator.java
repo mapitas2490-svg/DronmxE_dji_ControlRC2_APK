@@ -70,7 +70,7 @@ public class Rc2PreviewGenerator {
                 double spanLat = Math.max(1e-6, maxLat - minLat);
                 double spanLon = Math.max(1e-6, maxLon - minLon);
 
-                float padL = 55f, padR = 55f, padT = 132f, padB = 34f;
+                float padL = 55f, padR = 55f, padT = 26f, padB = 142f;
                 float drawW = PREVIEW_WIDTH - padL - padR;
                 float drawH = PREVIEW_HEIGHT - padT - padB;
                 double scale = Math.min(drawW / spanLon, drawH / spanLat);
@@ -147,7 +147,7 @@ public class Rc2PreviewGenerator {
             float textW = Math.max(titlePaint.measureText(clippedTitle), subPaint.measureText(subText));
             float pillHalfW = Math.min(PREVIEW_WIDTH * 0.49f, (textW * 0.5f) + 22f);
             float centerX = PREVIEW_WIDTH / 2f;
-            RectF pillRect = new RectF(centerX - pillHalfW, 10f, centerX + pillHalfW, 134f);
+            RectF pillRect = new RectF(centerX - pillHalfW, PREVIEW_HEIGHT - 134f, centerX + pillHalfW, PREVIEW_HEIGHT - 10f);
 
             Paint pillBg = new Paint(Paint.ANTI_ALIAS_FLAG);
             pillBg.setColor(Color.argb(232, 10, 18, 32));
@@ -159,8 +159,8 @@ public class Rc2PreviewGenerator {
             pillBorder.setStrokeWidth(3.5f);
             canvas.drawRoundRect(pillRect, 16f, 16f, pillBorder);
 
-            canvas.drawText(clippedTitle, centerX, 82f, titlePaint);
-            canvas.drawText(subText, centerX, 118f, subPaint);
+            canvas.drawText(clippedTitle, centerX, PREVIEW_HEIGHT - 62f, titlePaint);
+            canvas.drawText(subText, centerX, PREVIEW_HEIGHT - 26f, subPaint);
 
             File parent = outputFile.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
