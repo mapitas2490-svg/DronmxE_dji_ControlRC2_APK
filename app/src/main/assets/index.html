@@ -4190,37 +4190,45 @@
       return { cost: dXY + Math.abs(dZ) * zWeight, dXY, dZ: Math.abs(dZ) };
     }
 
-    function optimizeWaylines3DSafe(waylines, targetCount = 115) {
+    function optimizeWaylines3DSafe(waylines, targetCount = 115, preserveAnchors = false) {
       if (!waylines || waylines.length <= targetCount || targetCount < 2) {
-        return { waylines: waylines ? waylines.slice() : [], maxAltDev: 0, maxXyDev: 0 };
+        return { waylines: waylines ? waylines.slice() : [], maxAltDev: 0, maxXyDev: 0, protectedCount: 0 };
       }
       const list = waylines.map(w => ({ ...w }));
       let maxAltDev = 0;
       let maxXyDev = 0;
+      let protectedCount = 0;
       while (list.length > targetCount && list.length > 2) {
-        let bestIdx = 1;
-        let bestMetrics = computePointToSegment3DCost(list[0], list[1], list[2]);
-        for (let i = 2; i < list.length - 1; i++) {
+        let bestIdx = -1;
+        let bestMetrics = null;
+        for (let i = 1; i < list.length - 1; i++) {
+          // En polígono fotogramétrico (Área / 3D), NUNCA borrar extremos de pasadas (isAnchor) para conservar el traslape lateral
+          if (preserveAnchors && list[i].isAnchor) continue;
           const m = computePointToSegment3DCost(list[i - 1], list[i], list[i + 1]);
-          if (m.cost < bestMetrics.cost) {
+          if (!bestMetrics || m.cost < bestMetrics.cost) {
             bestMetrics = m;
             bestIdx = i;
           }
+        }
+        if (bestIdx === -1) {
+          protectedCount = list.length;
+          break;
         }
         if (bestMetrics.dZ > maxAltDev) maxAltDev = bestMetrics.dZ;
         if (bestMetrics.dXY > maxXyDev) maxXyDev = bestMetrics.dXY;
         list.splice(bestIdx, 1);
       }
-      return { waylines: list, maxAltDev, maxXyDev };
+      return { waylines: list, maxAltDev, maxXyDev, protectedCount };
     }
 
     function optimizeWaylinesForRc2(targetCount = 115) {
       if (!AppState.waylines || AppState.waylines.length <= targetCount) return;
+      const isPolygonGrid = (AppState.mode !== 'Lineal' && AppState.mode !== 'Corridor');
       if (!preOptimizeWaylinesBackup) {
         preOptimizeWaylinesBackup = AppState.waylines.map(w => ({ ...w }));
       }
       const origCount = AppState.waylines.length;
-      const res = optimizeWaylines3DSafe(AppState.waylines, targetCount);
+      const res = optimizeWaylines3DSafe(AppState.waylines, targetCount, isPolygonGrid);
       AppState.waylines = res.waylines;
 
       if (AppState.altitudeMode === 'ground') {
@@ -4242,11 +4250,19 @@
 
       const wpEl = document.getElementById('stat-waypoints');
       if (wpEl) {
-        wpEl.style.color = '';
-        wpEl.textContent = String(AppState.waylines.length);
+        wpEl.style.color = AppState.waylines.length > WARN_RC2_WAYPOINTS ? '#ef4444' : '';
+        wpEl.textContent = AppState.waylines.length > WARN_RC2_WAYPOINTS ? `⚠️ ${AppState.waylines.length}` : String(AppState.waylines.length);
       }
       updateWaypointOptimizeBanner(AppState.waylines.length);
-      const msg = `⚡ Optimizado: ${origCount} → ${AppState.waylines.length} WP (desv. máx. Z: ${res.maxAltDev.toFixed(1)} m)`;
+
+      let msg;
+      if (isPolygonGrid && res.waylines.length === origCount) {
+        msg = `⚠️ Polígono con ${origCount} extremos de pasadas: no se borran para no perder traslape. Sube la altitud o ajusta el ángulo de pasada.`;
+      } else if (isPolygonGrid && res.waylines.length > targetCount) {
+        msg = `⚡ Optimizado sin romper traslape: ${origCount} → ${res.waylines.length} WP (pasadas protegidas).`;
+      } else {
+        msg = `⚡ Optimizado: ${origCount} → ${res.waylines.length} WP (desv. máx. Z: ${res.maxAltDev.toFixed(1)} m)`;
+      }
       if (window.AndroidBridge && window.AndroidBridge.showToast) {
         window.AndroidBridge.showToast(msg);
       } else {
@@ -4707,7 +4723,7 @@
               const origY = curX * sinA + y * cosA;
               const lat = cLat + origY / mPerDegLat;
               const lng = cLng + origX / mPerDegLng;
-              waypoints.push({ lat, lng });
+              waypoints.push({ lat, lng, isAnchor: true });
             }
             forward = !forward;
           }
