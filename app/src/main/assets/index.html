@@ -4122,46 +4122,82 @@
     }
 
     const WARN_RC2_WAYPOINTS = 130;
-    const TERRAIN_FOLLOW_STEP_METERS = 40;
+    const TERRAIN_SAMPLE_STEP_METERS = 30;
+    const TERRAIN_ALT_TOLERANCE_METERS = 3.0;
     let lastWpWarnCount = 0;
     let terrainFetchToken = 0;
 
-    function subdivideWaylinesForTerrain(wps, stepMeters = TERRAIN_FOLLOW_STEP_METERS) {
-      if (!wps || wps.length < 2) return wps || [];
-      const out = [];
-      for (let i = 0; i < wps.length - 1; i++) {
-        const p1 = wps[i];
-        const p2 = wps[i + 1];
+    function buildTerrainProfileSamples(baseWps, stepMeters = TERRAIN_SAMPLE_STEP_METERS) {
+      if (!baseWps || baseWps.length < 2) return [];
+      const samples = [];
+      for (let i = 0; i < baseWps.length - 1; i++) {
+        const p1 = baseWps[i];
+        const p2 = baseWps[i + 1];
         const dist = calculateDistance(p1, p2);
         const segs = Math.max(1, Math.ceil(dist / stepMeters));
         for (let s = 0; s < segs; s++) {
           const frac = s / segs;
-          out.push({
+          samples.push({
             lat: p1.lat + (p2.lat - p1.lat) * frac,
             lng: p1.lng + (p2.lng - p1.lng) * frac,
             alt: p1.alt !== undefined ? p1.alt : (AppState.altitude || 80.0),
-            heading: p1.heading
+            heading: p1.heading,
+            isAnchor: (s === 0),
+            segIndex: i,
+            segFrac: frac
           });
         }
       }
-      const last = wps[wps.length - 1];
-      out.push({
+      const last = baseWps[baseWps.length - 1];
+      samples.push({
         lat: last.lat,
         lng: last.lng,
         alt: last.alt !== undefined ? last.alt : (AppState.altitude || 80.0),
-        heading: last.heading
+        heading: last.heading,
+        isAnchor: true,
+        segIndex: baseWps.length - 1,
+        segFrac: 1
       });
-      return out;
+      return samples;
     }
 
-    async function fetchAndApplyRealTerrainElevations(wps, targetAgl, token) {
-      if (!wps || wps.length < 2) return;
+    // Simplificación adaptativa 1D en altitud (Douglas-Peucker sobre z, estilo DJI Pilot 2):
+    // Solo conserva puntos intermedios cuando el relieve se desvía > toleranceMeters de la rampa lineal.
+    function simplifyTerrainSegmentByAltitude(segSamples, toleranceMeters = TERRAIN_ALT_TOLERANCE_METERS) {
+      if (!segSamples || segSamples.length <= 2) return segSamples || [];
+      const first = segSamples[0];
+      const last = segSamples[segSamples.length - 1];
+      const dTotal = Math.max(1e-6, last.cumDist - first.cumDist);
+      let maxDev = 0;
+      let maxIdx = -1;
+      for (let i = 1; i < segSamples.length - 1; i++) {
+        const frac = (segSamples[i].cumDist - first.cumDist) / dTotal;
+        const interpZ = first.groundElev + (last.groundElev - first.groundElev) * frac;
+        const dev = Math.abs(segSamples[i].groundElev - interpZ);
+        if (dev > maxDev) {
+          maxDev = dev;
+          maxIdx = i;
+        }
+      }
+      if (maxDev > toleranceMeters && maxIdx > 0) {
+        const left = simplifyTerrainSegmentByAltitude(segSamples.slice(0, maxIdx + 1), toleranceMeters);
+        const right = simplifyTerrainSegmentByAltitude(segSamples.slice(maxIdx), toleranceMeters);
+        return left.slice(0, -1).concat(right);
+      }
+      return [first, last];
+    }
+
+    async function fetchAndApplyRealTerrainElevations(baseWps, targetAgl, token) {
+      if (!baseWps || baseWps.length < 2) return;
       try {
-        // Consultar elevación real SRTM/DEM por lotes de hasta 90 puntos (Open-Meteo Elevation API, gratuita y sin clave)
+        const samples = buildTerrainProfileSamples(baseWps, TERRAIN_SAMPLE_STEP_METERS);
+        if (samples.length < 2) return;
+
+        // Consultar elevación real SRTM/DEM por lotes de hasta 90 puntos
         const allElevs = [];
         const batchSize = 90;
-        for (let i = 0; i < wps.length; i += batchSize) {
-          const chunk = wps.slice(i, i + batchSize);
+        for (let i = 0; i < samples.length; i += batchSize) {
+          const chunk = samples.slice(i, i + batchSize);
           const lats = chunk.map(p => p.lat.toFixed(6)).join(',');
           const lngs = chunk.map(p => p.lng.toFixed(6)).join(',');
           const url = `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lngs}`;
@@ -4177,19 +4213,51 @@
         if (token !== terrainFetchToken || AppState.altitudeMode !== 'ground') return;
 
         const baseElev = allElevs[0];
-        let minAlt = Infinity, maxAlt = -Infinity;
-        for (let i = 0; i < wps.length; i++) {
-          const delta = allElevs[i] - baseElev;
-          const relAlt = Math.max(15, Number((targetAgl + delta).toFixed(1)));
-          wps[i].groundElev = allElevs[i];
-          wps[i].alt = relAlt;
-          if (relAlt < minAlt) minAlt = relAlt;
-          if (relAlt > maxAlt) maxAlt = relAlt;
+        let cumDist = 0;
+        for (let i = 0; i < samples.length; i++) {
+          if (i > 0) cumDist += calculateDistance(samples[i - 1], samples[i]);
+          samples[i].cumDist = cumDist;
+          samples[i].groundElev = allElevs[i];
+          samples[i].alt = Math.max(15, Number((targetAgl + (allElevs[i] - baseElev)).toFixed(1)));
         }
-        AppState.waylines = wps;
-        renderTerrainColoredFlightLines(wps, minAlt, maxAlt);
+
+        // Simplificar tramo por tramo entre vértices ancla originales (solo agregar WP donde |Δz| > 3m)
+        const anchorIndices = [];
+        for (let i = 0; i < samples.length; i++) {
+          if (samples[i].isAnchor) anchorIndices.push(i);
+        }
+
+        const adaptiveWps = [];
+        for (let a = 0; a < anchorIndices.length - 1; a++) {
+          const slice = samples.slice(anchorIndices[a], anchorIndices[a + 1] + 1);
+          const simplified = simplifyTerrainSegmentByAltitude(slice, TERRAIN_ALT_TOLERANCE_METERS);
+          for (let k = 0; k < simplified.length; k++) {
+            if (a > 0 && k === 0) continue; // evitar duplicar ancla compartida
+            adaptiveWps.push(simplified[k]);
+          }
+        }
+
+        let minAlt = Infinity, maxAlt = -Infinity;
+        adaptiveWps.forEach(w => {
+          if (w.alt < minAlt) minAlt = w.alt;
+          if (w.alt > maxAlt) maxAlt = w.alt;
+        });
+
+        AppState.waylines = adaptiveWps;
+        renderTerrainColoredFlightLines(adaptiveWps, minAlt, maxAlt);
+
+        const wpEl = document.getElementById('stat-waypoints');
+        if (wpEl) {
+          if (adaptiveWps.length > WARN_RC2_WAYPOINTS) {
+            wpEl.style.color = '#ef4444';
+            wpEl.textContent = `⚠️ ${adaptiveWps.length}`;
+          } else {
+            wpEl.style.color = '';
+            wpEl.textContent = String(adaptiveWps.length);
+          }
+        }
         if (window.AndroidBridge && window.AndroidBridge.showToast) {
-          window.AndroidBridge.showToast(`⛰️ Terreno Ground aplicado (${wps.length} WP · Alt ${minAlt.toFixed(0)}m–${maxAlt.toFixed(0)}m)`);
+          window.AndroidBridge.showToast(`⛰️ Ground adaptativo (±3m): ${adaptiveWps.length} WP · Alt ${minAlt.toFixed(0)}m–${maxAlt.toFixed(0)}m`);
         }
       } catch (err) {
         console.warn('Terrain elevation API offline/unavailable:', err);
@@ -4304,14 +4372,11 @@
         // Modo Área
         gridWaypoints = generateTransectWaylines(AppState.points, lineSpacing, photoSpacing, AppState.gridAngle || 0);
       }
-      // En modo Ground (Seguimiento de Terreno), agregar waypoints intermedios cada ~40m para seguir el relieve
+      // En modo Ground (Seguimiento de Terreno adaptativo estilo DJI Pilot 2):
+      // Mantiene solo los vértices base inicialmente y agrega WP intermedios únicamente donde el relieve cambia > ±3m.
       const isGroundMode = (AppState.altitudeMode === 'ground');
       const baseAlt = AppState.altitude || 80.0;
-      if (isGroundMode && gridWaypoints.length >= 2) {
-        gridWaypoints = subdivideWaylinesForTerrain(gridWaypoints, TERRAIN_FOLLOW_STEP_METERS);
-      } else {
-        gridWaypoints = gridWaypoints.map(w => ({ ...w, alt: baseAlt }));
-      }
+      gridWaypoints = gridWaypoints.map(w => ({ ...w, alt: baseAlt }));
       AppState.waylines = gridWaypoints;
 
       // Auto-sincronización de parámetros en la misión activa

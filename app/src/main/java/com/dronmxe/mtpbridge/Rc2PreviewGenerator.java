@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 
@@ -118,35 +119,43 @@ public class Rc2PreviewGenerator {
                 canvas.drawCircle(lastX, lastY, 10f, endPaint);
             }
 
-            // 3. Banda superior con NOMBRE DEL KML grande y ultra legible para la lista de DJI Fly
-            Paint topBar = new Paint(Paint.ANTI_ALIAS_FLAG);
-            topBar.setColor(Color.argb(230, 15, 23, 42));
-            canvas.drawRect(0, 0, PREVIEW_WIDTH, 88, topBar);
-
-            Paint topAccent = new Paint(Paint.ANTI_ALIAS_FLAG);
-            topAccent.setColor(Color.rgb(16, 185, 129));
-            canvas.drawRect(0, 84, PREVIEW_WIDTH, 88, topAccent);
+            // 3. Nombre del KML GRANDE y CENTRADO (zona segura central que DJI Fly no recorta en la lista de Waypoints)
+            String clippedTitle = safeTitle.length() > 26 ? (safeTitle.substring(0, 23) + "...") : safeTitle;
+            float titleSize = clippedTitle.length() > 18 ? 40f : (clippedTitle.length() > 12 ? 48f : 56f);
 
             Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             titlePaint.setColor(Color.WHITE);
-            titlePaint.setTextSize(safeTitle.length() > 22 ? 36f : 46f);
+            titlePaint.setTextSize(titleSize);
             titlePaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             titlePaint.setTextAlign(Paint.Align.CENTER);
-            String clippedTitle = safeTitle.length() > 30 ? (safeTitle.substring(0, 27) + "...") : safeTitle;
-            canvas.drawText(clippedTitle, PREVIEW_WIDTH / 2f, 58f, titlePaint);
-
-            // 4. Banda inferior con metadatos (WP y fecha)
-            Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            barPaint.setColor(Color.argb(220, 15, 23, 42));
-            canvas.drawRect(0, PREVIEW_HEIGHT - 54, PREVIEW_WIDTH, PREVIEW_HEIGHT, barPaint);
+            titlePaint.setShadowLayer(8f, 0f, 3f, Color.BLACK);
 
             Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            subPaint.setColor(Color.rgb(226, 232, 240));
+            subPaint.setColor(Color.rgb(167, 243, 208));
             subPaint.setTextSize(24f);
             subPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             subPaint.setTextAlign(Paint.Align.CENTER);
-            String dateStr = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US).format(new Date());
-            canvas.drawText("dronmxE  •  " + wpCount + " WP  •  " + dateStr, PREVIEW_WIDTH / 2f, PREVIEW_HEIGHT - 18f, subPaint);
+            String dateStr = new SimpleDateFormat("dd/MM HH:mm", Locale.US).format(new Date());
+            String subText = wpCount + " WP  •  " + dateStr;
+
+            float textW = Math.max(titlePaint.measureText(clippedTitle), subPaint.measureText(subText));
+            float pillHalfW = Math.min(PREVIEW_WIDTH * 0.46f, (textW * 0.5f) + 34f);
+            float centerX = PREVIEW_WIDTH / 2f;
+            float centerY = PREVIEW_HEIGHT / 2f;
+            RectF pillRect = new RectF(centerX - pillHalfW, centerY - 62f, centerX + pillHalfW, centerY + 62f);
+
+            Paint pillBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pillBg.setColor(Color.argb(205, 10, 18, 32));
+            canvas.drawRoundRect(pillRect, 20f, 20f, pillBg);
+
+            Paint pillBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
+            pillBorder.setStyle(Paint.Style.STROKE);
+            pillBorder.setColor(Color.rgb(16, 185, 129));
+            pillBorder.setStrokeWidth(3.5f);
+            canvas.drawRoundRect(pillRect, 20f, 20f, pillBorder);
+
+            canvas.drawText(clippedTitle, centerX, centerY + 4f, titlePaint);
+            canvas.drawText(subText, centerX, centerY + 42f, subPaint);
 
             File parent = outputFile.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
