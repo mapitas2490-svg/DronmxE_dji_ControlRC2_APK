@@ -3044,6 +3044,10 @@
                 style="cursor: pointer; padding: 3px 8px; background: #e2e8f0; border-radius: 4px; font-weight: 600;"
                 onclick="setGridAngleQuick(270)">270° O</span>
             </div>
+            <button type="button" id="btn-reverse-flight" onclick="toggleReverseFlightDirection()"
+              style="margin-top:6px; width:100%; padding:6px 10px; background:#0f172a; color:#f8fafc; border:1px solid #334155; border-radius:6px; font-size:0.74rem; font-weight:700; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
+              ⇄ Invertir Inicio / Fin (<span style="color:#22c55e;">S</span> ↔ <span style="color:#ef4444;">F</span>)
+            </button>
           </div>
 
           <!-- Pérdida de señal (configurable) -->
@@ -3367,6 +3371,9 @@
             <button class="ibtn" title="Autorizar carpeta DJI Fly (waypoint)"
               onclick="if(window.AndroidBridge && window.AndroidBridge.requestDjiWaypointAccess){ window.AndroidBridge.requestDjiWaypointAccess(); }">🔓
               DJI Fly</button>
+            <button class="ibtn" title="Abrir Ajustes de DJI Fly para Forzar detención / Borrar caché"
+              onclick="if(window.AndroidBridge && window.AndroidBridge.openDjiFlyAppSettings){ window.AndroidBridge.openDjiFlyAppSettings(); }">🧹
+              Caché</button>
             <button class="ibtn" title="Refrescar RC 2" onclick="refreshDeviceSlots()">↻</button>
             <button class="ibtn" title="Cambiar Ruta de Búsqueda RC 2" onclick="openPathModal()">⚙️ Ruta</button>
             <button class="ibtn" title="Descargar al celular" onclick="downloadSelectedDeviceSlot()">⬇
@@ -4576,6 +4583,44 @@
           });
         }
       });
+      renderStartEndMarkers(wps);
+    }
+
+    function renderStartEndMarkers(wps) {
+      if (!wps || wps.length < 2) return;
+      const startPt = wps[0];
+      const endPt = wps[wps.length - 1];
+      L.marker([startPt.lat, startPt.lng], {
+        interactive: false,
+        zIndexOffset: 500,
+        icon: L.divIcon({
+          className: '',
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+          html: '<div style="width:24px;height:24px;border-radius:50%;background:#16a34a;border:2.5px solid #fff;color:#fff;font-weight:900;font-size:12px;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.6);">S</div>'
+        })
+      }).addTo(flightLinesLayer);
+
+      L.marker([endPt.lat, endPt.lng], {
+        interactive: false,
+        zIndexOffset: 500,
+        icon: L.divIcon({
+          className: '',
+          iconSize: [24, 24],
+          iconAnchor: [12, 12],
+          html: '<div style="width:24px;height:24px;border-radius:50%;background:#dc2626;border:2.5px solid #fff;color:#fff;font-weight:900;font-size:12px;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.6);">F</div>'
+        })
+      }).addTo(flightLinesLayer);
+    }
+
+    function toggleReverseFlightDirection() {
+      AppState.reverseFlightDirection = !AppState.reverseFlightDirection;
+      recalculateMission();
+      if (window.AndroidBridge && window.AndroidBridge.showToast) {
+        window.AndroidBridge.showToast(AppState.reverseFlightDirection
+          ? '⇄ Inicio (S) y Fin (F) invertidos'
+          : '⇄ Dirección original restaurada (S → F)');
+      }
     }
 
     function generateLinealFlightWaylines(points, speed, altitude, overlapFront) {
@@ -4662,8 +4707,11 @@
         // Modo Área
         gridWaypoints = generateTransectWaylines(AppState.points, lineSpacing, photoSpacing, AppState.gridAngle || 0);
       }
+      if (AppState.reverseFlightDirection && gridWaypoints.length >= 2) {
+        gridWaypoints = gridWaypoints.slice().reverse();
+      }
       // En modo Ground (Seguimiento de Terreno adaptativo estilo DJI Pilot 2):
-      // Mantiene solo los vértices base inicialmente y agrega WP intermedios únicamente donde el relieve cambia > ±3m.
+      // Mantiene solo los vértices base inicialmente y agrega WP intermedios únicamente donde el relieve cambia > ±2m.
       const isGroundMode = (AppState.altitudeMode === 'ground');
       const baseAlt = AppState.altitude || 80.0;
       gridWaypoints = gridWaypoints.map(w => ({ ...w, alt: baseAlt }));
@@ -4692,7 +4740,7 @@
           terrainFetchToken++;
           fetchAndApplyRealTerrainElevations(gridWaypoints, baseAlt, terrainFetchToken);
         } else {
-          // Modo Takeoff estándar: oro de aviación limpio y nítido
+          // Modo Takeoff estándar: oro de aviación limpio y nítido + marcadores Inicio (S) y Fin (F)
           const latlngs = gridWaypoints.map(w => L.latLng(w.lat, w.lng));
           L.polyline(latlngs, {
             color: '#ffd54f',
@@ -4709,6 +4757,7 @@
               fillOpacity: 1
             }).addTo(flightLinesLayer);
           });
+          renderStartEndMarkers(gridWaypoints);
         }
       }
 
@@ -6632,44 +6681,40 @@
         if (!titleText) return;
         var lbl = String(titleText).replace(/\.(kmz|kml)$/i, '').trim();
         if (!lbl) return;
-        if (lbl.length > 20) lbl = lbl.substring(0, 18) + '…';
+        if (lbl.length > 18) lbl = lbl.substring(0, 16) + '…';
         ctx.save();
         ctx.shadowBlur = 0;
-        ctx.fillStyle = 'rgba(10, 18, 32, 0.84)';
-        ctx.fillRect(0, 0, W, 22);
+        ctx.fillStyle = 'rgba(10, 18, 32, 0.92)';
+        ctx.fillRect(0, 0, W, 27);
         ctx.fillStyle = isLocal ? '#10b981' : '#38bdf8';
-        ctx.fillRect(0, 20, W, 2);
+        ctx.fillRect(0, 25, W, 2);
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+        ctx.font = 'bold 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(lbl, W / 2, 10.5, W - 8);
+        ctx.fillText(lbl, W / 2, 13, W - 6);
         ctx.restore();
       }
 
-      // Background fallback
-      if (isLocal) {
-        var g = ctx.createLinearGradient(0, 0, W, H);
-        g.addColorStop(0, '#381010');
-        g.addColorStop(1, '#1a0606');
-        ctx.fillStyle = g;
-      } else {
-        ctx.fillStyle = '#0f1520';
-      }
+      // Fondo táctico oscuro limpio con rejilla (sin imagen satelital; estilo idéntico al RC 2, 100% offline)
+      var bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+      bgGrad.addColorStop(0, '#101a28');
+      bgGrad.addColorStop(1, '#0a101a');
+      ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, W, H);
 
-      if (!coords || coords.length === 0) {
-        ctx.strokeStyle = isLocal ? 'rgba(120,30,30,0.4)' : 'rgba(30,60,100,0.3)';
-        ctx.lineWidth = 0.5;
-        for (var x = 0; x <= W; x += 18) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
-        for (var y = 0; y <= H; y += 18) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 0.6;
+      for (var gx = 16; gx < W; gx += 20) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
+      for (var gy = 16; gy < H; gy += 20) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
 
+      if (!coords || coords.length === 0) {
         var lc = isLocal ? '#22c55e' : '#38bdf8';
-        ctx.strokeStyle = lc; ctx.lineWidth = 1.8; ctx.lineJoin = 'round'; ctx.beginPath();
-        var cols = 5, rows = 4;
+        ctx.strokeStyle = lc; ctx.lineWidth = 2.0; ctx.lineJoin = 'round'; ctx.beginPath();
+        var cols = 5, rows = 3;
         var xs = [], ys = [];
         for (var i = 0; i < cols; i++) xs.push(18 + i * ((W - 36) / (cols - 1)));
-        for (var i = 0; i < rows; i++) ys.push(16 + i * ((H - 32) / (rows - 1)));
+        for (var i = 0; i < rows; i++) ys.push(38 + i * ((H - 52) / (rows - 1)));
         var fp = true;
         for (var r = 0; r < rows; r++) {
           var rXs = (r % 2 === 0) ? xs.slice().reverse() : xs;
@@ -6677,11 +6722,6 @@
           if (r < rows - 1) ctx.lineTo((r % 2 === 0) ? xs[0] : xs[xs.length - 1], ys[r + 1]);
         }
         ctx.stroke();
-        ctx.fillStyle = '#ffffff';
-        for (var r = 0; r < rows; r++) {
-          var rXs = (r % 2 === 0) ? xs.slice().reverse() : xs;
-          rXs.forEach(function (xv) { ctx.beginPath(); ctx.arc(xv, ys[r], 2.5, 0, Math.PI * 2); ctx.fill(); });
-        }
         drawTitleBanner();
         return;
       }
@@ -6691,53 +6731,24 @@
         if (pt[0] < minX) minX = pt[0]; if (pt[0] > maxX) maxX = pt[0];
         if (pt[1] < minY) minY = pt[1]; if (pt[1] > maxY) maxY = pt[1];
       });
-      var pad = 10, topPad = titleText ? 26 : 10, sx = (maxX - minX) || 0.0001, sy = (maxY - minY) || 0.0001;
+      var pad = 12, topPad = titleText ? 34 : 12, sx = (maxX - minX) || 0.0001, sy = (maxY - minY) || 0.0001;
       function toXY(pt) { return [pad + ((pt[0] - minX) / sx) * (W - pad * 2), H - (pad + ((pt[1] - minY) / sy) * (H - pad - topPad))]; }
 
-      function drawWaypointsOverlay() {
-        ctx.shadowColor = isLocal ? 'rgba(34, 197, 94, 0.9)' : 'rgba(56, 189, 248, 0.9)';
-        ctx.shadowBlur = 4;
-        ctx.strokeStyle = isLocal ? '#22c55e' : '#38bdf8';
-        ctx.lineWidth = 2.0; ctx.lineJoin = 'round'; ctx.beginPath();
-        coords.forEach(function (pt, i) { var p = toXY(pt); if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); });
-        ctx.stroke();
+      ctx.shadowColor = isLocal ? 'rgba(255, 213, 79, 0.7)' : 'rgba(56, 189, 248, 0.7)';
+      ctx.shadowBlur = 4;
+      ctx.strokeStyle = isLocal ? '#ffd54f' : '#38bdf8';
+      ctx.lineWidth = 2.4; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.beginPath();
+      coords.forEach(function (pt, i) { var p = toXY(pt); if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); });
+      ctx.stroke();
 
-        ctx.shadowBlur = 0;
-        var rad = coords.length > 50 ? 1.2 : (coords.length > 20 ? 1.8 : 3.0);
-        ctx.fillStyle = '#ffffff';
-        coords.forEach(function (pt) { var p = toXY(pt); ctx.beginPath(); ctx.arc(p[0], p[1], rad, 0, Math.PI * 2); ctx.fill(); });
-        drawTitleBanner();
-      }
+      // Punto de inicio (verde) y fin (rojo)
+      ctx.shadowBlur = 0;
+      var pStart = toXY(coords[0]);
+      var pEnd = toXY(coords[coords.length - 1]);
+      ctx.fillStyle = '#22c55e'; ctx.beginPath(); ctx.arc(pStart[0], pStart[1], 4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ef4444'; ctx.beginPath(); ctx.arc(pEnd[0], pEnd[1], 4, 0, Math.PI * 2); ctx.fill();
 
-      // Dibujar trayectoria y nombre de inmediato (sin esperar internet/ESRI)
-      drawWaypointsOverlay();
-
-      // ESRI ArcGIS Satellite World Imagery Map Export (si hay internet, agrega fondo satelital detrás)
-      try {
-        var r = 6378137.0;
-        var xmin = minX * Math.PI / 180 * r;
-        var xmax = maxX * Math.PI / 180 * r;
-        var ymin = Math.log(Math.tan((90 + minY) * Math.PI / 360)) * r;
-        var ymax = Math.log(Math.tan((90 + maxY) * Math.PI / 360)) * r;
-
-        var dx = (xmax - xmin) || 500, dy = (ymax - ymin) || 500;
-        xmin -= dx * 0.25; xmax += dx * 0.25;
-        ymin -= dy * 0.25; ymax += dy * 0.25;
-
-        var esriUrl = 'https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/export?bbox='
-          + Math.round(xmin) + ',' + Math.round(ymin) + ',' + Math.round(xmax) + ',' + Math.round(ymax)
-          + '&bboxSR=102100&size=160,108&imageSR=102100&format=jpg&f=image';
-
-        var img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = function () {
-          ctx.drawImage(img, 0, 0, W, H);
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-          ctx.fillRect(0, 0, W, H);
-          drawWaypointsOverlay();
-        };
-        img.src = esriUrl;
-      } catch (e) {}
+      drawTitleBanner();
     }
 
     async function parseKmzWaypoints(b64) {

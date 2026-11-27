@@ -441,6 +441,21 @@ public class MainActivity extends AppCompatActivity implements MtpHelper.LogCall
         }
 
         @JavascriptInterface
+        public void openDjiFlyAppSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                    intent.setData(Uri.parse("package:dji.go.v5"));
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(intent);
+                    showToast("Pulsa 'Forzar detención' → 'Almacenamiento' → 'Borrar caché'");
+                } catch (Exception e) {
+                    showToast("No se pudo abrir Ajustes de DJI Fly: " + e.getMessage());
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void requestDjiWaypointAccess() {
             runOnUiThread(() -> {
                 try {

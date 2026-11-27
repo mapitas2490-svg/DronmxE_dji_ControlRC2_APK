@@ -119,42 +119,42 @@ public class Rc2PreviewGenerator {
                 canvas.drawCircle(lastX, lastY, 10f, endPaint);
             }
 
-            // 3. Nombre del KML GRANDE en la parte SUPERIOR (tamaño nativo 600x400 px, trayectoria libre abajo)
-            String clippedTitle = safeTitle.length() > 26 ? (safeTitle.substring(0, 23) + "...") : safeTitle;
-            float titleSize = clippedTitle.length() > 20 ? 30f : (clippedTitle.length() > 14 ? 36f : 42f);
+            // 3. Nombre del KML MUY GRANDE en la parte SUPERIOR (tamaño nativo 600x400 px, trayectoria libre abajo)
+            String clippedTitle = safeTitle.length() > 24 ? (safeTitle.substring(0, 21) + "...") : safeTitle;
+            float titleSize = clippedTitle.length() > 18 ? 38f : (clippedTitle.length() > 13 ? 46f : 54f);
 
             Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             titlePaint.setColor(Color.WHITE);
             titlePaint.setTextSize(titleSize);
             titlePaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             titlePaint.setTextAlign(Paint.Align.CENTER);
-            titlePaint.setShadowLayer(6f, 0f, 2f, Color.BLACK);
+            titlePaint.setShadowLayer(7f, 0f, 3f, Color.BLACK);
 
             Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             subPaint.setColor(Color.rgb(167, 243, 208));
-            subPaint.setTextSize(20f);
+            subPaint.setTextSize(22f);
             subPaint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
             subPaint.setTextAlign(Paint.Align.CENTER);
             String dateStr = new SimpleDateFormat("dd/MM HH:mm", Locale.US).format(new Date());
             String subText = wpCount + " WP  •  " + dateStr;
 
             float textW = Math.max(titlePaint.measureText(clippedTitle), subPaint.measureText(subText));
-            float pillHalfW = Math.min(PREVIEW_WIDTH * 0.47f, (textW * 0.5f) + 26f);
+            float pillHalfW = Math.min(PREVIEW_WIDTH * 0.48f, (textW * 0.5f) + 26f);
             float centerX = PREVIEW_WIDTH / 2f;
-            RectF pillRect = new RectF(centerX - pillHalfW, 18f, centerX + pillHalfW, 114f);
+            RectF pillRect = new RectF(centerX - pillHalfW, 14f, centerX + pillHalfW, 122f);
 
             Paint pillBg = new Paint(Paint.ANTI_ALIAS_FLAG);
-            pillBg.setColor(Color.argb(215, 10, 18, 32));
+            pillBg.setColor(Color.argb(225, 10, 18, 32));
             canvas.drawRoundRect(pillRect, 16f, 16f, pillBg);
 
             Paint pillBorder = new Paint(Paint.ANTI_ALIAS_FLAG);
             pillBorder.setStyle(Paint.Style.STROKE);
             pillBorder.setColor(Color.rgb(16, 185, 129));
-            pillBorder.setStrokeWidth(3f);
+            pillBorder.setStrokeWidth(3.5f);
             canvas.drawRoundRect(pillRect, 16f, 16f, pillBorder);
 
-            canvas.drawText(clippedTitle, centerX, 66f, titlePaint);
-            canvas.drawText(subText, centerX, 98f, subPaint);
+            canvas.drawText(clippedTitle, centerX, 72f, titlePaint);
+            canvas.drawText(subText, centerX, 106f, subPaint);
 
             File parent = outputFile.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
