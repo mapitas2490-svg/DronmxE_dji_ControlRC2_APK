@@ -3034,6 +3034,20 @@
             </div>
           </div>
 
+          <!-- Parallel Linear Flight Lines (DJI Pilot 2 Corridor style, only visible in Lineal mode) -->
+          <div class="config-group" id="linear-parallel-group" style="display:none;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <label class="config-label" style="margin:0;">🛤️ Líneas paralelas (Lineal)</label>
+              <span id="disp-linear-spacing" style="font-weight:800; color:var(--primary); font-size:0.78rem;">Eje central</span>
+            </div>
+            <div class="shutter-carousel" id="grp-linear-parallel">
+              <div class="shutter-chip active" data-val="1" onclick="setLinearParallelLines(1)">1 Línea</div>
+              <div class="shutter-chip" data-val="2" onclick="setLinearParallelLines(2)">2 Líneas</div>
+              <div class="shutter-chip" data-val="3" onclick="setLinearParallelLines(3)">3 Líneas</div>
+            </div>
+            <div class="config-subtext">Separación automática según Solape Lateral (estilo DJI Pilot 2)</div>
+          </div>
+
           <!-- Camera Pitch Angle -->
           <div class="config-group">
             <label class="config-label">Ángulo de cámara (°)</label>
@@ -3569,6 +3583,7 @@
       speed: 8.0,
       frontOverlap: 80,
       sideOverlap: 70,
+      linearParallelLines: 1, // 1, 2 o 3 líneas paralelas en modo Lineal (estilo DJI Pilot 2)
       gimbalPitch: -90.0,
       shutterSpeed: 1000,
       autoGrid: false,
@@ -3754,6 +3769,7 @@
         L.latLng(lat + delta * 1.1, lng + delta * 0.7),
         L.latLng(lat - delta * 0.9, lng + delta * 0.9)
       ];
+      if (typeof syncLinearParallelUI === 'function') syncLinearParallelUI();
       renderBoundary();
       recalculateMission();
     }
@@ -3798,9 +3814,11 @@
       AppState.speed = 8.0;
       AppState.camera = 'DJI_AIR_3S';
       AppState.gridAngle = 0;
+      AppState.linearParallelLines = 1;
       AppState.rcLostAction = 'goHome';
       AppState.finishAction = 'goHome';
       syncActionChips();
+      if (typeof syncLinearParallelUI === 'function') syncLinearParallelUI();
       if (normType === '3D') {
         AppState.gimbalPitch = -60.0;
       } else {
@@ -3815,6 +3833,7 @@
         speed: AppState.speed,
         camera: AppState.camera,
         gridAngle: 0,
+        linearParallelLines: 1,
         mode: normType,
         locked: false // Desbloqueado para dibujar en el mapa
       };
@@ -3899,6 +3918,7 @@
           if (dispGimbal) dispGimbal.textContent = '-90.0° (Nadir)';
         }
       }
+      if (typeof syncLinearParallelUI === 'function') syncLinearParallelUI();
       renderBoundary();
       recalculateMission();
     }
@@ -4694,20 +4714,151 @@
       }
     }
 
-    function generateLinealFlightWaylines(points, speed, altitude, overlapFront) {
-      // Solo vértices reales de la línea (sin puntos intermedios innecesarios y sin recortar vértices)
-      if (!points || points.length < 2) return [];
-      const waylines = [];
+    function setLinearParallelLines(count) {
+      const n = Math.max(1, Math.min(3, parseInt(count, 10) || 1));
+      AppState.linearParallelLines = n;
+      syncLinearParallelUI();
+      recalculateMission();
+      if (window.AndroidBridge && window.AndroidBridge.showToast) {
+        window.AndroidBridge.showToast(n === 1 ? 'Vuelo lineal: 1 línea (eje central)' : `Vuelo lineal: ${n} líneas paralelas`);
+      }
+    }
+
+    function syncLinearParallelUI(lineSpacingMeters) {
+      const grp = document.getElementById('linear-parallel-group');
+      const isLinear = (AppState.mode === 'Lineal' || AppState.mode === 'Corridor');
+      if (grp) grp.style.display = isLinear ? 'block' : 'none';
+      const n = Math.max(1, Math.min(3, parseInt(AppState.linearParallelLines, 10) || 1));
+      document.querySelectorAll('#grp-linear-parallel .shutter-chip').forEach(chip => {
+        chip.classList.toggle('active', parseInt(chip.getAttribute('data-val'), 10) === n);
+      });
+      const disp = document.getElementById('disp-linear-spacing');
+      if (disp) {
+        if (n === 1) {
+          disp.textContent = 'Eje central';
+        } else if (typeof lineSpacingMeters === 'number' && isFinite(lineSpacingMeters) && lineSpacingMeters > 0) {
+          disp.textContent = `Sep: ${lineSpacingMeters.toFixed(1)} m (${AppState.sideOverlap}% lat.)`;
+        } else {
+          disp.textContent = `${n} pasadas (${AppState.sideOverlap}% lat.)`;
+        }
+      }
+    }
+
+    function offsetPolylineMeters(points, offsetMeters) {
+      if (!points || points.length < 2) return points ? points.slice() : [];
+      if (!offsetMeters || Math.abs(offsetMeters) < 1e-6) {
+        return points.map(p => ({ lat: p.lat, lng: p.lng }));
+      }
+      // Proyección planar local en metros centrada en la polilínea
+      let lat0 = 0, lng0 = 0;
       for (let i = 0; i < points.length; i++) {
-        const p = points[i];
-        const nextP = points[Math.min(i + 1, points.length - 1)];
-        const prevP = points[Math.max(i - 1, 0)];
-        const heading = (i < points.length - 1) ? calculateBearing(p, nextP) : calculateBearing(prevP, p);
+        lat0 += points[i].lat;
+        lng0 += points[i].lng;
+      }
+      lat0 /= points.length;
+      lng0 /= points.length;
+      const mPerLat = 111320.0;
+      const mPerLng = 111320.0 * Math.cos(lat0 * Math.PI / 180.0);
+
+      const xy = points.map(p => ({
+        x: (p.lng - lng0) * mPerLng,
+        y: (p.lat - lat0) * mPerLat
+      }));
+
+      // Normales unitarias a la derecha por segmento
+      const segNormals = [];
+      for (let i = 0; i < xy.length - 1; i++) {
+        const dx = xy[i + 1].x - xy[i].x;
+        const dy = xy[i + 1].y - xy[i].y;
+        const len = Math.hypot(dx, dy);
+        if (len < 1e-6) {
+          segNormals.push(segNormals.length > 0 ? segNormals[segNormals.length - 1] : { nx: 0, ny: 1 });
+        } else {
+          // Normal derecha: (dy/len, -dx/len)
+          segNormals.push({ nx: dy / len, ny: -dx / len });
+        }
+      }
+
+      const maxMiter = Math.abs(offsetMeters) * 2.2;
+      const out = [];
+      for (let i = 0; i < xy.length; i++) {
+        let ox = 0, oy = 0;
+        if (i === 0) {
+          ox = segNormals[0].nx * offsetMeters;
+          oy = segNormals[0].ny * offsetMeters;
+        } else if (i === xy.length - 1) {
+          const lastN = segNormals[segNormals.length - 1];
+          ox = lastN.nx * offsetMeters;
+          oy = lastN.ny * offsetMeters;
+        } else {
+          const n1 = segNormals[i - 1];
+          const n2 = segNormals[i];
+          const mx = n1.nx + n2.nx;
+          const my = n1.ny + n2.ny;
+          const mLen = Math.hypot(mx, my);
+          const denom = mx * n1.nx + my * n1.ny; // 1 + cos(theta)
+          if (mLen < 1e-4 || Math.abs(denom) < 0.25) {
+            // Giro muy cerrado: limitar desplazamiento con promedio normalizado seguro
+            const bx = mLen > 1e-6 ? mx / mLen : n1.nx;
+            const by = mLen > 1e-6 ? my / mLen : n1.ny;
+            const clampDist = Math.sign(offsetMeters) * Math.min(maxMiter, Math.abs(offsetMeters) * 1.5);
+            ox = bx * clampDist;
+            oy = by * clampDist;
+          } else {
+            let scale = offsetMeters / denom;
+            const rawDist = Math.hypot(mx * scale, my * scale);
+            if (rawDist > maxMiter) {
+              scale *= (maxMiter / rawDist);
+            }
+            ox = mx * scale;
+            oy = my * scale;
+          }
+        }
+        out.push({
+          lat: lat0 + (xy[i].y + oy) / mPerLat,
+          lng: lng0 + (xy[i].x + ox) / mPerLng
+        });
+      }
+      return out;
+    }
+
+    function generateLinealFlightWaylines(points, speed, altitude, overlapFront, lineSpacing, parallelCount) {
+      // Genera 1, 2 o 3 líneas paralelas (estilo Vuelo Lineal / Corredor de DJI Pilot 2)
+      // con recorrido continuo ida y vuelta (serpentina) y solo vértices reales.
+      if (!points || points.length < 2) return [];
+      const count = Math.max(1, Math.min(3, parseInt(parallelCount, 10) || 1));
+      const spacing = Math.max(1.0, Number(lineSpacing) || 10.0);
+
+      let offsets = [0];
+      if (count === 2) {
+        offsets = [-spacing / 2, spacing / 2];
+      } else if (count === 3) {
+        offsets = [-spacing, 0, spacing];
+      }
+
+      const rawPts = [];
+      for (let passIdx = 0; passIdx < offsets.length; passIdx++) {
+        let passPts = offsetPolylineMeters(points, offsets[passIdx]);
+        if (passIdx % 2 === 1) {
+          passPts = passPts.slice().reverse();
+        }
+        for (let i = 0; i < passPts.length; i++) {
+          rawPts.push(passPts[i]);
+        }
+      }
+
+      const waylines = [];
+      for (let i = 0; i < rawPts.length; i++) {
+        const p = rawPts[i];
+        const nextP = rawPts[Math.min(i + 1, rawPts.length - 1)];
+        const prevP = rawPts[Math.max(i - 1, 0)];
+        const heading = (i < rawPts.length - 1) ? calculateBearing(p, nextP) : calculateBearing(prevP, p);
         waylines.push({
           lat: p.lat,
           lng: p.lng,
           alt: altitude,
-          heading: heading
+          heading: heading,
+          isAnchor: true
         });
       }
       return waylines;
@@ -4722,6 +4873,7 @@
         L.latLng(center.lat + d, center.lng + d * 1.3),
         L.latLng(center.lat - d, center.lng + d * 1.3)
       ];
+      if (typeof syncLinearParallelUI === 'function') syncLinearParallelUI();
       renderBoundary();
       recalculateMission();
     }
@@ -4738,6 +4890,7 @@
         waypoints.push(L.latLng(lat, lng));
       }
       AppState.points = waypoints.slice(0, 8);
+      if (typeof syncLinearParallelUI === 'function') syncLinearParallelUI();
       renderBoundary();
       recalculateMission();
     }
@@ -4751,16 +4904,17 @@
       const gsd = ((H * cam.sensorW * 100) / (cam.focal * cam.imgW)).toFixed(2);
       const gsdStr = `${gsd} cm`;
 
-      if (AppState.points.length < 2) {
-        updateStatDisplay(0, 0, 0, 0, gsdStr);
-        return;
-      }
-
       const footprintW = (H * cam.sensorW) / cam.focal;
       const footprintH = (H * cam.sensorH) / cam.focal;
 
       const lineSpacing = footprintW * (1 - (AppState.sideOverlap / 100));
       const photoSpacing = footprintH * (1 - (AppState.frontOverlap / 100));
+      if (typeof syncLinearParallelUI === 'function') syncLinearParallelUI(lineSpacing);
+
+      if (AppState.points.length < 2) {
+        updateStatDisplay(0, 0, 0, 0, gsdStr);
+        return;
+      }
 
       const photoInterval = (photoSpacing / AppState.speed).toFixed(1);
       document.getElementById('disp-photo-interval').textContent =
@@ -4768,7 +4922,14 @@
 
       let gridWaypoints = [];
       if (AppState.mode === 'Lineal' || AppState.mode === 'Corridor') {
-        gridWaypoints = generateLinealFlightWaylines(AppState.points, AppState.speed, AppState.altitude, AppState.frontOverlap);
+        gridWaypoints = generateLinealFlightWaylines(
+          AppState.points,
+          AppState.speed,
+          AppState.altitude,
+          AppState.frontOverlap,
+          lineSpacing,
+          AppState.linearParallelLines || 1
+        );
       } else if (AppState.mode === '3D') {
         // Modo 3D: Doble pasada ortogonal cruzada (Cross-Hatch)
         const pass1 = generateTransectWaylines(AppState.points, lineSpacing, photoSpacing, AppState.gridAngle || 0);
@@ -4798,6 +4959,7 @@
         cur.gridAngle = AppState.gridAngle || 0;
         cur.frontOverlap = AppState.frontOverlap;
         cur.sideOverlap = AppState.sideOverlap;
+        cur.linearParallelLines = AppState.linearParallelLines || 1;
         cur.gimbalPitch = AppState.gimbalPitch;
         cur.mode = AppState.mode || 'Area';
         localStorage.setItem('saved_missions', JSON.stringify(AppState.savedMissions));
@@ -5903,10 +6065,12 @@
       AppState.camera = m.camera || 'DJI_AIR_3S';
       AppState.sensorResolution = m.sensorResolution || 'HIGH';
       AppState.gridAngle = m.gridAngle || 0;
+      AppState.linearParallelLines = m.linearParallelLines || 1;
       AppState.mode = m.mode || 'Area';
       AppState.rcLostAction = (m.rcLostAction === 'goBack' ? 'goHome' : (m.rcLostAction || 'goHome'));
       AppState.finishAction = m.finishAction || 'goHome';
       syncActionChips();
+      if (typeof syncLinearParallelUI === 'function') syncLinearParallelUI();
 
       // Sincronizar controles visuales DOM
       const altElem = document.getElementById('disp-altitude');
