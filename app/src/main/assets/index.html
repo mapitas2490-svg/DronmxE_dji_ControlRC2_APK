@@ -3038,14 +3038,20 @@
           <div class="config-group" id="linear-parallel-group" style="display:none;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
               <label class="config-label" style="margin:0;">🛤️ Líneas paralelas (Lineal)</label>
-              <span id="disp-linear-spacing" style="font-weight:800; color:var(--primary); font-size:0.78rem;">Eje central</span>
+              <span id="disp-linear-spacing" style="font-weight:800; color:var(--primary); font-size:0.76rem;">Eje central</span>
+            </div>
+            <div class="stepper-wrap" style="margin-bottom:6px;">
+              <button class="step-btn" onclick="adjustLinearParallelLines(-1)">-</button>
+              <div class="step-val-box" id="disp-linear-lines">1 Línea</div>
+              <button class="step-btn" onclick="adjustLinearParallelLines(1)">+</button>
             </div>
             <div class="shutter-carousel" id="grp-linear-parallel">
-              <div class="shutter-chip active" data-val="1" onclick="setLinearParallelLines(1)">1 Línea</div>
-              <div class="shutter-chip" data-val="2" onclick="setLinearParallelLines(2)">2 Líneas</div>
-              <div class="shutter-chip" data-val="3" onclick="setLinearParallelLines(3)">3 Líneas</div>
+              <div class="shutter-chip active" data-val="1" onclick="setLinearParallelLines(1)">1</div>
+              <div class="shutter-chip" data-val="2" onclick="setLinearParallelLines(2)">2</div>
+              <div class="shutter-chip" data-val="3" onclick="setLinearParallelLines(3)">3</div>
+              <div class="shutter-chip" data-val="5" onclick="setLinearParallelLines(5)">5</div>
             </div>
-            <div class="config-subtext">Separación automática según Solape Lateral (estilo DJI Pilot 2)</div>
+            <div class="config-subtext">Opcional de 1 hasta 25 líneas · Separación por Solape Lateral</div>
           </div>
 
           <!-- Camera Pitch Angle -->
@@ -4715,7 +4721,7 @@
     }
 
     function setLinearParallelLines(count) {
-      const n = Math.max(1, Math.min(3, parseInt(count, 10) || 1));
+      const n = Math.max(1, Math.min(25, parseInt(count, 10) || 1));
       AppState.linearParallelLines = n;
       syncLinearParallelUI();
       recalculateMission();
@@ -4724,11 +4730,18 @@
       }
     }
 
+    function adjustLinearParallelLines(delta) {
+      const cur = parseInt(AppState.linearParallelLines, 10) || 1;
+      setLinearParallelLines(cur + delta);
+    }
+
     function syncLinearParallelUI(lineSpacingMeters) {
       const grp = document.getElementById('linear-parallel-group');
       const isLinear = (AppState.mode === 'Lineal' || AppState.mode === 'Corridor');
       if (grp) grp.style.display = isLinear ? 'block' : 'none';
-      const n = Math.max(1, Math.min(3, parseInt(AppState.linearParallelLines, 10) || 1));
+      const n = Math.max(1, Math.min(25, parseInt(AppState.linearParallelLines, 10) || 1));
+      const dispLines = document.getElementById('disp-linear-lines');
+      if (dispLines) dispLines.textContent = (n === 1) ? '1 Línea' : `${n} Líneas`;
       document.querySelectorAll('#grp-linear-parallel .shutter-chip').forEach(chip => {
         chip.classList.toggle('active', parseInt(chip.getAttribute('data-val'), 10) === n);
       });
@@ -4737,7 +4750,8 @@
         if (n === 1) {
           disp.textContent = 'Eje central';
         } else if (typeof lineSpacingMeters === 'number' && isFinite(lineSpacingMeters) && lineSpacingMeters > 0) {
-          disp.textContent = `Sep: ${lineSpacingMeters.toFixed(1)} m (${AppState.sideOverlap}% lat.)`;
+          const totalW = lineSpacingMeters * (n - 1);
+          disp.textContent = `Sep: ${lineSpacingMeters.toFixed(1)} m · Ancho: ${totalW.toFixed(0)} m`;
         } else {
           disp.textContent = `${n} pasadas (${AppState.sideOverlap}% lat.)`;
         }
@@ -4823,17 +4837,15 @@
     }
 
     function generateLinealFlightWaylines(points, speed, altitude, overlapFront, lineSpacing, parallelCount) {
-      // Genera 1, 2 o 3 líneas paralelas (estilo Vuelo Lineal / Corredor de DJI Pilot 2)
-      // con recorrido continuo ida y vuelta (serpentina) y solo vértices reales.
+      // Genera 1 hasta 25 líneas paralelas (estilo Vuelo Lineal / Corredor de DJI Pilot 2)
+      // con distribución simétrica respecto al eje, recorrido continuo ida y vuelta (serpentina) y solo vértices reales.
       if (!points || points.length < 2) return [];
-      const count = Math.max(1, Math.min(3, parseInt(parallelCount, 10) || 1));
+      const count = Math.max(1, Math.min(25, parseInt(parallelCount, 10) || 1));
       const spacing = Math.max(1.0, Number(lineSpacing) || 10.0);
 
-      let offsets = [0];
-      if (count === 2) {
-        offsets = [-spacing / 2, spacing / 2];
-      } else if (count === 3) {
-        offsets = [-spacing, 0, spacing];
+      const offsets = [];
+      for (let i = 0; i < count; i++) {
+        offsets.push((i - (count - 1) / 2) * spacing);
       }
 
       const rawPts = [];
@@ -4961,6 +4973,11 @@
         cur.sideOverlap = AppState.sideOverlap;
         cur.linearParallelLines = AppState.linearParallelLines || 1;
         cur.gimbalPitch = AppState.gimbalPitch;
+        cur.shutterSpeed = AppState.shutterSpeed || 1000;
+        cur.altitudeMode = AppState.altitudeMode || 'takeoff';
+        cur.reverseFlightDirection = !!AppState.reverseFlightDirection;
+        cur.rcLostAction = (AppState.rcLostAction === 'goBack' ? 'goHome' : (AppState.rcLostAction || 'goHome'));
+        cur.finishAction = AppState.finishAction || 'goHome';
         cur.mode = AppState.mode || 'Area';
         localStorage.setItem('saved_missions', JSON.stringify(AppState.savedMissions));
       }
@@ -5348,6 +5365,13 @@
         camera: AppState.camera,
         sensorResolution: AppState.sensorResolution || 'HIGH',
         gridAngle: AppState.gridAngle || 0,
+        frontOverlap: AppState.frontOverlap,
+        sideOverlap: AppState.sideOverlap,
+        linearParallelLines: Math.max(1, Math.min(25, parseInt(AppState.linearParallelLines, 10) || 1)),
+        gimbalPitch: AppState.gimbalPitch,
+        shutterSpeed: AppState.shutterSpeed || 1000,
+        altitudeMode: AppState.altitudeMode || 'takeoff',
+        reverseFlightDirection: !!AppState.reverseFlightDirection,
         mode: AppState.mode || 'Area',
         rcLostAction: (AppState.rcLostAction === 'goBack' ? 'goHome' : (AppState.rcLostAction || 'goHome')),
         finishAction: AppState.finishAction || 'goHome',
@@ -6065,8 +6089,14 @@
       AppState.camera = m.camera || 'DJI_AIR_3S';
       AppState.sensorResolution = m.sensorResolution || 'HIGH';
       AppState.gridAngle = m.gridAngle || 0;
-      AppState.linearParallelLines = m.linearParallelLines || 1;
+      AppState.frontOverlap = (m.frontOverlap !== undefined && m.frontOverlap !== null) ? m.frontOverlap : 80;
+      AppState.sideOverlap = (m.sideOverlap !== undefined && m.sideOverlap !== null) ? m.sideOverlap : 70;
+      AppState.linearParallelLines = Math.max(1, Math.min(25, parseInt(m.linearParallelLines, 10) || 1));
       AppState.mode = m.mode || 'Area';
+      AppState.gimbalPitch = (m.gimbalPitch !== undefined && m.gimbalPitch !== null) ? m.gimbalPitch : (AppState.mode === '3D' ? -60.0 : -90.0);
+      AppState.shutterSpeed = m.shutterSpeed || 1000;
+      AppState.altitudeMode = m.altitudeMode || 'takeoff';
+      AppState.reverseFlightDirection = !!m.reverseFlightDirection;
       AppState.rcLostAction = (m.rcLostAction === 'goBack' ? 'goHome' : (m.rcLostAction || 'goHome'));
       AppState.finishAction = m.finishAction || 'goHome';
       syncActionChips();
@@ -6080,6 +6110,24 @@
       const camElem = document.getElementById('cfg-camera');
       if (camElem) camElem.value = AppState.camera;
       updateSensorResolutionUI();
+      const foElem = document.getElementById('disp-front-overlap');
+      if (foElem) foElem.textContent = AppState.frontOverlap + '%';
+      const soElem = document.getElementById('disp-side-overlap');
+      if (soElem) soElem.textContent = AppState.sideOverlap + '%';
+      const gimbalElem = document.getElementById('disp-gimbal');
+      if (gimbalElem) {
+        const nadir = AppState.gimbalPitch === -90 ? ' (Nadir)' : (AppState.gimbalPitch === -60 ? ' (Oblicuo 3D)' : '');
+        gimbalElem.textContent = `${Number(AppState.gimbalPitch).toFixed(1)}°${nadir}`;
+      }
+      const btnTakeoff = document.getElementById('btn-alt-takeoff');
+      const btnGround = document.getElementById('btn-alt-ground');
+      if (btnTakeoff) btnTakeoff.classList.toggle('active', AppState.altitudeMode === 'takeoff');
+      if (btnGround) btnGround.classList.toggle('active', AppState.altitudeMode === 'ground');
+      const gStatus = document.getElementById('disp-ground-status');
+      if (gStatus && AppState.altitudeMode !== 'ground') gStatus.style.display = 'none';
+      document.querySelectorAll('.shutter-carousel:not(#grp-rclost):not(#grp-finish):not(#grp-linear-parallel) .shutter-chip').forEach(c => {
+        c.classList.toggle('active', c.textContent.trim() === `1/${AppState.shutterSpeed}`);
+      });
       const angleSlider = document.getElementById('slider-grid-angle');
       if (angleSlider) angleSlider.value = AppState.gridAngle;
       const angleDisp = document.getElementById('disp-grid-angle');
