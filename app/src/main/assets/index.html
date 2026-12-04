@@ -6601,6 +6601,7 @@
       <wpml:templateType>waypoint</wpml:templateType>
       <wpml:templateId>0</wpml:templateId>
       <wpml:autoFlightSpeed>${AppState.speed}</wpml:autoFlightSpeed>
+      <wpml:gimbalPitchMode>usePointSetting</wpml:gimbalPitchMode>
       <wpml:missionName><![CDATA[${safeName}]]></wpml:missionName>
     </Folder>
   </Document>
@@ -6617,13 +6618,48 @@
       const photoIntervalSec = Math.max(2.0, Number((photoDistMeters / (AppState.speed || 8)).toFixed(1)));
       const lastWpIdx = Math.max(0, safeWaylines.length - 1);
 
+      const gimbalPitchVal = (AppState.gimbalPitch !== undefined && !isNaN(AppState.gimbalPitch))
+        ? Number(AppState.gimbalPitch).toFixed(1)
+        : '-90.0';
+      let nextActionGroupId = 1;
+
       let placemarks = '';
       safeWaylines.forEach((wp, idx) => {
         const wpAlt = (wp.alt !== undefined && !isNaN(wp.alt)) ? Number(wp.alt).toFixed(1) : Number(AppState.altitude || 80).toFixed(1);
-        // Al iniciar el primer waypoint (index 0), activar disparo continuo por tiempo (multipleTiming, mín 2.0 s) hasta el último waypoint
-        const timingPhotoGroup = (idx === 0 && lastWpIdx > 0) ? `
+        const reachGroupId = nextActionGroupId++;
+
+        // Mantener el gimbal fijo al ángulo configurado (-90° / -60°) durante todo el tramo hacia el siguiente WP
+        let evenlyRotateGroup = '';
+        if (idx < lastWpIdx) {
+          const evenlyId = nextActionGroupId++;
+          evenlyRotateGroup = `
         <wpml:actionGroup>
-          <wpml:actionGroupId>900</wpml:actionGroupId>
+          <wpml:actionGroupId>${evenlyId}</wpml:actionGroupId>
+          <wpml:actionGroupStartIndex>${idx}</wpml:actionGroupStartIndex>
+          <wpml:actionGroupEndIndex>${idx + 1}</wpml:actionGroupEndIndex>
+          <wpml:actionGroupMode>parallel</wpml:actionGroupMode>
+          <wpml:actionTrigger>
+            <wpml:actionTriggerType>betweenAdjacentPoints</wpml:actionTriggerType>
+          </wpml:actionTrigger>
+          <wpml:action>
+            <wpml:actionId>0</wpml:actionId>
+            <wpml:actionActuatorFunc>gimbalEvenlyRotate</wpml:actionActuatorFunc>
+            <wpml:actionActuatorFuncParam>
+              <wpml:gimbalPitchRotateAngle>${gimbalPitchVal}</wpml:gimbalPitchRotateAngle>
+              <wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>
+              <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+            </wpml:actionActuatorFuncParam>
+          </wpml:action>
+        </wpml:actionGroup>`;
+        }
+
+        // Disparo por intervalo (multipleTiming, mín 2.0 s) con ID secuencial (compatible con Pilot 2 / firmwares DJI que lo soporten)
+        let timingPhotoGroup = '';
+        if (idx === 0 && lastWpIdx > 0) {
+          const timingId = nextActionGroupId++;
+          timingPhotoGroup = `
+        <wpml:actionGroup>
+          <wpml:actionGroupId>${timingId}</wpml:actionGroupId>
           <wpml:actionGroupStartIndex>0</wpml:actionGroupStartIndex>
           <wpml:actionGroupEndIndex>${lastWpIdx}</wpml:actionGroupEndIndex>
           <wpml:actionGroupMode>sequence</wpml:actionGroupMode>
@@ -6639,7 +6675,8 @@
               <wpml:useGlobalPayloadLensIndex>1</wpml:useGlobalPayloadLensIndex>
             </wpml:actionActuatorFuncParam>
           </wpml:action>
-        </wpml:actionGroup>` : '';
+        </wpml:actionGroup>`;
+        }
 
         placemarks += `
       <Placemark>
@@ -6657,11 +6694,15 @@
           <wpml:waypointTurnDampingDist>0</wpml:waypointTurnDampingDist>
         </wpml:waypointTurnParam>
         <wpml:useStraightLine>1</wpml:useStraightLine>
+        <wpml:waypointGimbalHeadingParam>
+          <wpml:waypointGimbalPitchAngle>${gimbalPitchVal}</wpml:waypointGimbalPitchAngle>
+          <wpml:waypointGimbalYawAngle>0</wpml:waypointGimbalYawAngle>
+        </wpml:waypointGimbalHeadingParam>
         <wpml:actionGroup>
-          <wpml:actionGroupId>${idx + 1}</wpml:actionGroupId>
+          <wpml:actionGroupId>${reachGroupId}</wpml:actionGroupId>
           <wpml:actionGroupStartIndex>${idx}</wpml:actionGroupStartIndex>
           <wpml:actionGroupEndIndex>${idx}</wpml:actionGroupEndIndex>
-          <wpml:actionGroupMode>sequence</wpml:actionGroupMode>
+          <wpml:actionGroupMode>parallel</wpml:actionGroupMode>
           <wpml:actionTrigger>
             <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
           </wpml:actionTrigger>
@@ -6669,10 +6710,16 @@
             <wpml:actionId>0</wpml:actionId>
             <wpml:actionActuatorFunc>gimbalRotate</wpml:actionActuatorFunc>
             <wpml:actionActuatorFuncParam>
-              <wpml:gimbalPitchRotateAngle>${AppState.gimbalPitch}</wpml:gimbalPitchRotateAngle>
-              <wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>
-              <wpml:gimbalYawRotateAngle>0</wpml:gimbalYawRotateAngle>
+              <wpml:gimbalHeadingYawBase>aircraft</wpml:gimbalHeadingYawBase>
               <wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
+              <wpml:gimbalPitchRotateEnable>1</wpml:gimbalPitchRotateEnable>
+              <wpml:gimbalPitchRotateAngle>${gimbalPitchVal}</wpml:gimbalPitchRotateAngle>
+              <wpml:gimbalRollRotateEnable>0</wpml:gimbalRollRotateEnable>
+              <wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>
+              <wpml:gimbalYawRotateEnable>0</wpml:gimbalYawRotateEnable>
+              <wpml:gimbalYawRotateAngle>0</wpml:gimbalYawRotateAngle>
+              <wpml:gimbalRotateTimeEnable>0</wpml:gimbalRotateTimeEnable>
+              <wpml:gimbalRotateTime>0</wpml:gimbalRotateTime>
               <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
             </wpml:actionActuatorFuncParam>
           </wpml:action>
@@ -6684,7 +6731,7 @@
               <wpml:useGlobalPayloadLensIndex>1</wpml:useGlobalPayloadLensIndex>
             </wpml:actionActuatorFuncParam>
           </wpml:action>
-        </wpml:actionGroup>${timingPhotoGroup}
+        </wpml:actionGroup>${evenlyRotateGroup}${timingPhotoGroup}
       </Placemark>`;
       });
 
