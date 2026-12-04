@@ -3106,6 +3106,17 @@
               style="margin-top:6px; width:100%; padding:6px 10px; background:#0f172a; color:#f8fafc; border:1px solid #334155; border-radius:6px; font-size:0.74rem; font-weight:700; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
               ⇄ Invertir Inicio / Fin (<span style="color:#22c55e;">S</span> ↔ <span style="color:#ef4444;">F</span>)
             </button>
+            <div style="display:flex; gap:6px; margin-top:6px;">
+              <button type="button" id="btn-home-point-cfg" onclick="togglePlaceHomePoint(true)"
+                style="flex:1; padding:6px 9px; background:#0369a1; color:#fff; border:none; border-radius:6px; font-size:0.73rem; font-weight:700; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:5px;">
+                🏠 Punto Salida (H)
+              </button>
+              <button type="button" id="btn-clear-home" onclick="clearHomePoint()" title="Quitar Punto de Salida (H)"
+                style="display:none; padding:6px 10px; background:#dc2626; color:#fff; border:none; border-radius:6px; font-size:0.73rem; font-weight:800; cursor:pointer;">
+                ✕
+              </button>
+            </div>
+            <div class="config-subtext" id="disp-home-status">Opcional: marca H para iniciar en la línea más cercana</div>
           </div>
 
           <!-- Pérdida de señal (configurable) -->
@@ -3195,6 +3206,11 @@
         <div class="tool-btn-item">
           <button class="tool-circle-btn" title="Pantalla completa" onclick="toggleFullscreen()">⛶</button>
           <span class="tool-label"></span>
+        </div>
+        <div class="tool-btn-item">
+          <button class="tool-circle-btn" id="btn-home-point" title="Colocar Punto de Salida (H) del dron"
+            onclick="togglePlaceHomePoint(false)">🏠</button>
+          <span class="tool-label">Salida H</span>
         </div>
         <div class="tool-btn-item">
           <button class="tool-circle-btn" id="btn-terr" title="Relieve 3D / Terrain Follow"
@@ -3601,6 +3617,8 @@
       sensorResolution: 'HIGH', // HIGH (50MP/48MP/20MP) or BINNING (12MP)
       points: [], // LatLng vertices
       waylines: [], // Calculated flight waypoints
+      homePoint: null, // Punto de salida/despegue del dron { lat, lng } para iniciar en la línea más cercana
+      placingHomePoint: false,
       activeSlotGuid: 'NEW',
       savedMissions: []
     };
@@ -3722,7 +3740,7 @@
       }
     }
 
-    let map, polygonLayer, flightLinesLayer, markersLayer;
+    let map, polygonLayer, flightLinesLayer, markersLayer, homeLayer;
 
     function initMap() {
       const defaultCenter = [19.2625, -99.1025];
@@ -3748,8 +3766,13 @@
       polygonLayer = L.featureGroup().addTo(map);
       flightLinesLayer = L.featureGroup().addTo(map);
       markersLayer = L.featureGroup().addTo(map);
+      homeLayer = L.featureGroup().addTo(map);
 
       map.on('click', function (e) {
+        if (AppState.placingHomePoint) {
+          setHomePoint(e.latlng);
+          return;
+        }
         if (AppState.mode === 'Area' || AppState.mode === 'Corridor' || AppState.mode === 'Lineal' || AppState.mode === '3D') {
           addBoundaryPoint(e.latlng);
         } else if (AppState.mode === 'Circle') {
@@ -3821,10 +3844,13 @@
       AppState.camera = 'DJI_AIR_3S';
       AppState.gridAngle = 0;
       AppState.linearParallelLines = 1;
+      AppState.homePoint = null;
+      AppState.placingHomePoint = false;
       AppState.rcLostAction = 'goHome';
       AppState.finishAction = 'goHome';
       syncActionChips();
       if (typeof syncLinearParallelUI === 'function') syncLinearParallelUI();
+      if (typeof syncHomePointUI === 'function') syncHomePointUI();
       if (normType === '3D') {
         AppState.gimbalPitch = -60.0;
       } else {
@@ -4720,6 +4746,168 @@
       }
     }
 
+    function geoDistanceMeters(p1, p2) {
+      if (!p1 || !p2) return Infinity;
+      const latMid = ((p1.lat + p2.lat) * 0.5) * Math.PI / 180.0;
+      const dy = (p2.lat - p1.lat) * 111320.0;
+      const dx = (p2.lng - p1.lng) * 111320.0 * Math.cos(latMid);
+      return Math.hypot(dx, dy);
+    }
+
+    function togglePlaceHomePoint(fromConfig) {
+      AppState.placingHomePoint = !AppState.placingHomePoint;
+      if (AppState.placingHomePoint && fromConfig) {
+        switchToView('map');
+      }
+      syncHomePointUI(AppState.waylines);
+      if (window.AndroidBridge && window.AndroidBridge.showToast) {
+        window.AndroidBridge.showToast(AppState.placingHomePoint
+          ? '🏠 Toca el mapa donde despega el dron (Punto H)'
+          : 'Colocación de Punto H cancelada');
+      }
+    }
+
+    function setHomePoint(latlng) {
+      if (!latlng || !isFinite(latlng.lat) || !isFinite(latlng.lng)) return;
+      AppState.homePoint = { lat: latlng.lat, lng: latlng.lng };
+      AppState.placingHomePoint = false;
+      // Al colocar/mover H, limpiar inversión manual previa para que el inicio S siempre sea el más cercano a H
+      AppState.reverseFlightDirection = false;
+      recalculateMission();
+      if (window.AndroidBridge && window.AndroidBridge.showToast) {
+        const dStr = (AppState.waylines && AppState.waylines.length > 0)
+          ? ` · Inicio más cercano a ${Math.round(geoDistanceMeters(AppState.homePoint, AppState.waylines[0]))} m`
+          : '';
+        window.AndroidBridge.showToast(`🏠 Punto de Salida (H) fijado${dStr}`);
+      }
+    }
+
+    function clearHomePoint() {
+      AppState.homePoint = null;
+      AppState.placingHomePoint = false;
+      if (homeLayer) homeLayer.clearLayers();
+      recalculateMission();
+      if (window.AndroidBridge && window.AndroidBridge.showToast) {
+        window.AndroidBridge.showToast('🏠 Punto de Salida (H) eliminado');
+      }
+    }
+
+    function syncHomePointUI(wps) {
+      const btnMap = document.getElementById('btn-home-point');
+      const btnCfg = document.getElementById('btn-home-point-cfg');
+      const btnClear = document.getElementById('btn-clear-home');
+      const disp = document.getElementById('disp-home-status');
+      const hasHome = !!(AppState.homePoint && isFinite(AppState.homePoint.lat) && isFinite(AppState.homePoint.lng));
+      const placing = !!AppState.placingHomePoint;
+
+      if (btnMap) {
+        btnMap.style.background = placing ? '#0284c7' : (hasHome ? '#0f766e' : '');
+        btnMap.style.borderColor = placing ? '#38bdf8' : (hasHome ? '#2dd4bf' : '');
+        btnMap.style.boxShadow = placing ? '0 0 12px rgba(56,189,248,0.85)' : '';
+      }
+      if (btnCfg) {
+        btnCfg.textContent = placing
+          ? '📍 Toca el mapa para fijar H…'
+          : (hasHome ? '🏠 Mover Punto Salida (H)' : '🏠 Punto Salida (H)');
+        btnCfg.style.background = placing ? '#0ea5e9' : (hasHome ? '#0f766e' : '#0369a1');
+      }
+      if (btnClear) {
+        btnClear.style.display = hasHome ? 'inline-flex' : 'none';
+      }
+      if (disp) {
+        if (placing) {
+          disp.textContent = 'Toca cualquier punto del mapa para colocar H';
+          disp.style.color = '#0284c7';
+        } else if (hasHome && wps && wps.length >= 2) {
+          const dStart = Math.round(geoDistanceMeters(AppState.homePoint, wps[0]));
+          const dEnd = Math.round(geoDistanceMeters(AppState.homePoint, wps[wps.length - 1]));
+          disp.textContent = `H activo · Aprox H→S: ${dStart} m · Regreso F→H: ${dEnd} m`;
+          disp.style.color = '#0f766e';
+        } else if (hasHome) {
+          disp.textContent = 'H fijado · Dibuja la misión para optimizar el inicio S';
+          disp.style.color = '#0f766e';
+        } else {
+          disp.textContent = 'Opcional: marca H para iniciar en la línea más cercana';
+          disp.style.color = '';
+        }
+      }
+    }
+
+    function renderHomePointAndApproach(wps) {
+      if (!homeLayer) return;
+      homeLayer.clearLayers();
+      const hp = AppState.homePoint;
+      if (!hp || !isFinite(hp.lat) || !isFinite(hp.lng)) return;
+
+      // Marcador arrastrable H (Punto de Salida / Despegue)
+      const hMarker = L.marker([hp.lat, hp.lng], {
+        draggable: true,
+        zIndexOffset: 700,
+        icon: L.divIcon({
+          className: '',
+          iconSize: [28, 28],
+          iconAnchor: [14, 14],
+          html: '<div style="width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#0284c7,#06b6d4);border:2.5px solid #fff;color:#fff;font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,0.65);">H</div>'
+        })
+      }).addTo(homeLayer);
+
+      hMarker.on('dragend', function (ev) {
+        const pos = ev.target.getLatLng();
+        AppState.homePoint = { lat: pos.lat, lng: pos.lng };
+        AppState.reverseFlightDirection = false;
+        recalculateMission();
+      });
+
+      if (wps && wps.length >= 2) {
+        const startPt = wps[0];
+        const endPt = wps[wps.length - 1];
+        const dStart = Math.round(geoDistanceMeters(hp, startPt));
+        const dEnd = Math.round(geoDistanceMeters(hp, endPt));
+
+        // Línea punteada de aproximación H → S
+        L.polyline([[hp.lat, hp.lng], [startPt.lat, startPt.lng]], {
+          color: '#38bdf8',
+          weight: 2.2,
+          dashArray: '6, 6',
+          opacity: 0.95,
+          interactive: false
+        }).addTo(homeLayer);
+
+        if (dStart >= 3) {
+          L.marker([(hp.lat + startPt.lat) * 0.5, (hp.lng + startPt.lng) * 0.5], {
+            interactive: false,
+            icon: L.divIcon({
+              className: '',
+              iconSize: [58, 18],
+              iconAnchor: [29, 9],
+              html: `<div style="background:rgba(2,132,199,0.92);color:#fff;border:1px solid #bae6fd;border-radius:4px;padding:0 4px;font-size:9.5px;font-weight:800;line-height:16px;text-align:center;white-space:nowrap;">↗ ${dStart}m</div>`
+            })
+          }).addTo(homeLayer);
+        }
+
+        // Línea punteada sutil de regreso F → H
+        if (dEnd >= 3) {
+          L.polyline([[endPt.lat, endPt.lng], [hp.lat, hp.lng]], {
+            color: '#f87171',
+            weight: 1.8,
+            dashArray: '4, 7',
+            opacity: 0.78,
+            interactive: false
+          }).addTo(homeLayer);
+
+          L.marker([(hp.lat + endPt.lat) * 0.5, (hp.lng + endPt.lng) * 0.5], {
+            interactive: false,
+            icon: L.divIcon({
+              className: '',
+              iconSize: [58, 18],
+              iconAnchor: [29, 9],
+              html: `<div style="background:rgba(153,27,27,0.88);color:#fecaca;border:1px solid #f87171;border-radius:4px;padding:0 4px;font-size:9.5px;font-weight:800;line-height:16px;text-align:center;white-space:nowrap;">↩ ${dEnd}m</div>`
+            })
+          }).addTo(homeLayer);
+        }
+      }
+    }
+
     function setLinearParallelLines(count) {
       const n = Math.max(1, Math.min(25, parseInt(count, 10) || 1));
       AppState.linearParallelLines = n;
@@ -4836,9 +5024,10 @@
       return out;
     }
 
-    function generateLinealFlightWaylines(points, speed, altitude, overlapFront, lineSpacing, parallelCount) {
+    function generateLinealFlightWaylines(points, speed, altitude, overlapFront, lineSpacing, parallelCount, homePoint = null) {
       // Genera 1 hasta 25 líneas paralelas (estilo Vuelo Lineal / Corredor de DJI Pilot 2)
       // con distribución simétrica respecto al eje, recorrido continuo ida y vuelta (serpentina) y solo vértices reales.
+      // Si homePoint (H) está definido, analiza los extremos y comienza en la punta más cercana a H.
       if (!points || points.length < 2) return [];
       const count = Math.max(1, Math.min(25, parseInt(parallelCount, 10) || 1));
       const spacing = Math.max(1.0, Number(lineSpacing) || 10.0);
@@ -4848,12 +5037,39 @@
         offsets.push((i - (count - 1) / 2) * spacing);
       }
 
-      const rawPts = [];
-      for (let passIdx = 0; passIdx < offsets.length; passIdx++) {
-        let passPts = offsetPolylineMeters(points, offsets[passIdx]);
-        if (passIdx % 2 === 1) {
-          passPts = passPts.slice().reverse();
+      const passes = offsets.map(off => offsetPolylineMeters(points, off));
+
+      // Evaluar los 4 extremos candidatos si hay punto de salida H
+      let reversePassOrder = false;
+      let startForward = true;
+      if (homePoint && isFinite(homePoint.lat) && isFinite(homePoint.lng) && passes.length > 0) {
+        const lastIdx = passes.length - 1;
+        const candidates = [
+          { revOrder: false, fwd: true, pt: passes[0][0] },
+          { revOrder: false, fwd: false, pt: passes[0][passes[0].length - 1] }
+        ];
+        if (lastIdx > 0) {
+          candidates.push(
+            { revOrder: true, fwd: true, pt: passes[lastIdx][0] },
+            { revOrder: true, fwd: false, pt: passes[lastIdx][passes[lastIdx].length - 1] }
+          );
         }
+        let bestDist = Infinity;
+        for (const c of candidates) {
+          const d = geoDistanceMeters(homePoint, c.pt);
+          if (d < bestDist) {
+            bestDist = d;
+            reversePassOrder = c.revOrder;
+            startForward = c.fwd;
+          }
+        }
+      }
+
+      const orderedPasses = reversePassOrder ? passes.slice().reverse() : passes;
+      const rawPts = [];
+      for (let passIdx = 0; passIdx < orderedPasses.length; passIdx++) {
+        const forward = (passIdx % 2 === 0) ? startForward : !startForward;
+        const passPts = forward ? orderedPasses[passIdx] : orderedPasses[passIdx].slice().reverse();
         for (let i = 0; i < passPts.length; i++) {
           rawPts.push(passPts[i]);
         }
@@ -4925,6 +5141,8 @@
 
       if (AppState.points.length < 2) {
         updateStatDisplay(0, 0, 0, 0, gsdStr);
+        if (typeof renderHomePointAndApproach === 'function') renderHomePointAndApproach([]);
+        if (typeof syncHomePointUI === 'function') syncHomePointUI([]);
         return;
       }
 
@@ -4940,16 +5158,18 @@
           AppState.altitude,
           AppState.frontOverlap,
           lineSpacing,
-          AppState.linearParallelLines || 1
+          AppState.linearParallelLines || 1,
+          AppState.homePoint
         );
       } else if (AppState.mode === '3D') {
-        // Modo 3D: Doble pasada ortogonal cruzada (Cross-Hatch)
-        const pass1 = generateTransectWaylines(AppState.points, lineSpacing, photoSpacing, AppState.gridAngle || 0);
-        const pass2 = generateTransectWaylines(AppState.points, lineSpacing, photoSpacing, ((AppState.gridAngle || 0) + 90) % 360);
+        // Modo 3D: Doble pasada ortogonal cruzada (Cross-Hatch) optimizada desde H
+        const pass1 = generateTransectWaylines(AppState.points, lineSpacing, photoSpacing, AppState.gridAngle || 0, AppState.homePoint);
+        const pass2Anchor = (pass1.length > 0) ? pass1[pass1.length - 1] : AppState.homePoint;
+        const pass2 = generateTransectWaylines(AppState.points, lineSpacing, photoSpacing, ((AppState.gridAngle || 0) + 90) % 360, pass2Anchor);
         gridWaypoints = pass1.concat(pass2);
       } else {
         // Modo Área
-        gridWaypoints = generateTransectWaylines(AppState.points, lineSpacing, photoSpacing, AppState.gridAngle || 0);
+        gridWaypoints = generateTransectWaylines(AppState.points, lineSpacing, photoSpacing, AppState.gridAngle || 0, AppState.homePoint);
       }
       if (AppState.reverseFlightDirection && gridWaypoints.length >= 2) {
         gridWaypoints = gridWaypoints.slice().reverse();
@@ -4960,6 +5180,8 @@
       const baseAlt = AppState.altitude || 80.0;
       gridWaypoints = gridWaypoints.map(w => ({ ...w, alt: baseAlt }));
       AppState.waylines = gridWaypoints;
+      if (typeof renderHomePointAndApproach === 'function') renderHomePointAndApproach(AppState.waylines);
+      if (typeof syncHomePointUI === 'function') syncHomePointUI(AppState.waylines);
 
       // Auto-sincronización de parámetros en la misión activa
       if (AppState.currentMissionIdx !== null && AppState.currentMissionIdx !== undefined && AppState.savedMissions && AppState.savedMissions[AppState.currentMissionIdx]) {
@@ -4976,6 +5198,7 @@
         cur.shutterSpeed = AppState.shutterSpeed || 1000;
         cur.altitudeMode = AppState.altitudeMode || 'takeoff';
         cur.reverseFlightDirection = !!AppState.reverseFlightDirection;
+        cur.homePoint = AppState.homePoint ? { lat: AppState.homePoint.lat, lng: AppState.homePoint.lng } : null;
         cur.rcLostAction = (AppState.rcLostAction === 'goBack' ? 'goHome' : (AppState.rcLostAction || 'goHome'));
         cur.finishAction = AppState.finishAction || 'goHome';
         cur.mode = AppState.mode || 'Area';
@@ -5077,7 +5300,7 @@
       return Math.abs(area * R * R / 2.0);
     }
 
-    function generateTransectWaylines(pts, lineSpacingMeters, photoSpacingMeters, angleDeg = 0) {
+    function generateTransectWaylines(pts, lineSpacingMeters, photoSpacingMeters, angleDeg = 0, homePoint = null) {
       if (!pts || pts.length < 3) return [];
       const rad = (angleDeg || 0) * Math.PI / 180;
       const cosA = Math.cos(rad);
@@ -5106,9 +5329,8 @@
         if (p.y > maxY) maxY = p.y;
       });
 
-      const waypoints = [];
-      let forward = true;
       const stepY = Math.max(4, lineSpacingMeters);
+      const segments = [];
 
       for (let y = minY + (stepY * 0.5); y <= maxY; y += stepY) {
         const xIntersections = [];
@@ -5126,22 +5348,58 @@
           if (k + 1 < xIntersections.length) {
             const x1 = xIntersections[k];
             const x2 = xIntersections[k + 1];
-            const startX = forward ? x1 : x2;
-            const endX = forward ? x2 : x1;
-            // Solo 2 waypoints por línea de vuelo (inicio y fin) para no saturar el límite de 130 WP del RC 2.
-            // Las fotos a lo largo de la línea se disparan por intervalo de distancia (multipleDistance) en el WPML.
-            const endpoints = [startX, endX];
-            for (let ep = 0; ep < endpoints.length; ep++) {
-              const curX = endpoints[ep];
+            const toLatLng = (curX) => {
               const origX = curX * cosA - y * sinA;
               const origY = curX * sinA + y * cosA;
-              const lat = cLat + origY / mPerDegLat;
-              const lng = cLng + origX / mPerDegLng;
-              waypoints.push({ lat, lng, isAnchor: true });
-            }
-            forward = !forward;
+              return {
+                lat: cLat + origY / mPerDegLat,
+                lng: cLng + origX / mPerDegLng,
+                isAnchor: true
+              };
+            };
+            segments.push([toLatLng(x1), toLatLng(x2)]);
           }
         }
+      }
+
+      if (segments.length === 0) return [];
+
+      // Si hay Punto de Salida (H), evaluar las 4 esquinas de inicio posibles y arrancar en la más cercana a H
+      let reverseOrder = false;
+      let startForward = true;
+      if (homePoint && isFinite(homePoint.lat) && isFinite(homePoint.lng)) {
+        const lastIdx = segments.length - 1;
+        const candidates = [
+          { revOrder: false, fwd: true, pt: segments[0][0] },
+          { revOrder: false, fwd: false, pt: segments[0][1] }
+        ];
+        if (lastIdx > 0) {
+          candidates.push(
+            { revOrder: true, fwd: true, pt: segments[lastIdx][0] },
+            { revOrder: true, fwd: false, pt: segments[lastIdx][1] }
+          );
+        }
+        let bestDist = Infinity;
+        for (const c of candidates) {
+          const d = geoDistanceMeters(homePoint, c.pt);
+          if (d < bestDist) {
+            bestDist = d;
+            reverseOrder = c.revOrder;
+            startForward = c.fwd;
+          }
+        }
+      }
+
+      const orderedSegs = reverseOrder ? segments.slice().reverse() : segments;
+      const waypoints = [];
+      let forward = startForward;
+      for (let i = 0; i < orderedSegs.length; i++) {
+        // Solo 2 waypoints por línea de vuelo (inicio y fin) para no saturar el límite de 130 WP del RC 2.
+        // Las fotos a lo largo de la línea se disparan por intervalo de distancia (multipleDistance) en el WPML.
+        const seg = orderedSegs[i];
+        waypoints.push(forward ? seg[0] : seg[1]);
+        waypoints.push(forward ? seg[1] : seg[0]);
+        forward = !forward;
       }
       return waypoints;
     }
@@ -5372,6 +5630,7 @@
         shutterSpeed: AppState.shutterSpeed || 1000,
         altitudeMode: AppState.altitudeMode || 'takeoff',
         reverseFlightDirection: !!AppState.reverseFlightDirection,
+        homePoint: AppState.homePoint ? { lat: AppState.homePoint.lat, lng: AppState.homePoint.lng } : null,
         mode: AppState.mode || 'Area',
         rcLostAction: (AppState.rcLostAction === 'goBack' ? 'goHome' : (AppState.rcLostAction || 'goHome')),
         finishAction: AppState.finishAction || 'goHome',
@@ -6097,6 +6356,10 @@
       AppState.shutterSpeed = m.shutterSpeed || 1000;
       AppState.altitudeMode = m.altitudeMode || 'takeoff';
       AppState.reverseFlightDirection = !!m.reverseFlightDirection;
+      AppState.homePoint = (m.homePoint && isFinite(m.homePoint.lat) && isFinite(m.homePoint.lng))
+        ? { lat: m.homePoint.lat, lng: m.homePoint.lng }
+        : null;
+      AppState.placingHomePoint = false;
       AppState.rcLostAction = (m.rcLostAction === 'goBack' ? 'goHome' : (m.rcLostAction || 'goHome'));
       AppState.finishAction = m.finishAction || 'goHome';
       syncActionChips();
