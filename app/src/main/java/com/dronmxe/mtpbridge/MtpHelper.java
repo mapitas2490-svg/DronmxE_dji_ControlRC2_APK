@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class MtpHelper {
 
     private static final String TAG = "MtpHelper";
-    private static final String ACTION_USB_PERMISSION = "com.dronmxe.mtpbridge.USB_PERMISSION";
+    private static final String ACTION_USB_PERMISSION = "dronmxe.rc2.USB_PERMISSION";
     public static final int DJI_VENDOR_ID = 0x2CA3;
 
     public interface LogCallback {
