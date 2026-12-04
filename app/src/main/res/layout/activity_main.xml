@@ -19,7 +19,7 @@
             android:layout_width="38dp"
             android:layout_height="38dp"
             android:src="@android:drawable/stat_sys_upload"
-            android:contentDescription="dronmxE logo" />
+            android:contentDescription="DronMxE logo" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -31,7 +31,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="dronmxE · RC 2 Bridge"
+                android:text="DronMxE"
                 android:textColor="@color/text_primary"
                 android:textSize="18sp"
                 android:textStyle="bold" />
